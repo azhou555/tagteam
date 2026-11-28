@@ -638,15 +638,11 @@ surface findings Codex misses today?
 65 distinct major+ findings Codex raised in the 12 replayed tagteam cases, each traced against main 77e7bca:
 31 still present, 15 fixed since (mostly 2206710 Phase D and 77e7bca #18), 7 not bugs (documented behavior or
 unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.md. Ranked by user impact.
-- [x] **Data loss: stale-worktree cleanup deletes by name and age.** Fixed: `_worktree` writes `tagteam-owned`
-      into the worktree's admin dir and `_clear_stale` deletes only marked ones; 3 regression tests, mutation-checked. `sandbox._clear_stale` removes any worktree
-      whose basename starts with `tagteam-review-` and whose root dir mtime is 2h+ old, then `shutil.rmtree`s
-      it, the main worktree included. Reproduced in a scratch repo: a repo named `tagteam-review-mine` (its
-      `.git` and an uncommitted file) and its linked worktree `tagteam-review-feature` (uncommitted `wip.txt`)
-      were both deleted. Fix: delete only on positive evidence tagteam made it, e.g. a marker file `_worktree`
-      writes into its admin dir (`.git/worktrees/<name>/tagteam`) or a recorded path, never on name, location or age
-      alone, and never the first `worktree list` entry. Regression test: an unmarked `tagteam-review-*` worktree,
-      even under the temp dir, survives cleanup. Runs at every review and heal tick.
+- [x] **Data loss: stale-worktree cleanup deleted by name and age** (any `tagteam-review-*` worktree idle 2h+,
+      main checkout included; reproduced). Fixed: `_worktree` writes `tagteam-owned` into the worktree's admin dir;
+      `_clear_stale` walks the marked admin dirs, skips any path that is a symlink or whose `.git` isn't a file
+      pointing back at that admin dir, and removes only through `git worktree remove` (no rmtree if git refuses).
+      4 regression tests, each failing on the code before it.
 - [ ] Canary re-enables a reviewer the real repo was never checked for: `sandbox.Watch` logs and swallows git
       errors, `after()` returns empty, `doctor.probe` reads that as clean (sandbox.py:230-250, doctor.py:112-125)
 - [ ] Canary write is lost when the user also edits the repo: `REPO_CHANGED` returns before `sandbox.written`,

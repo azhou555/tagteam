@@ -483,10 +483,29 @@ class Hardening(unittest.TestCase):
         self.assertTrue(os.path.isdir(os.path.join(repo, ".git")))
         self.assertTrue(os.path.exists(os.path.join(repo, "dirty.txt")))
 
+    def test_stale_marker_whose_path_now_leads_to_the_main_checkout_deletes_nothing(self):
+        repo = make_repo()
+        pathlib.Path(repo, "dirty.txt").write_text("uncommitted\n")
+        gone = os.path.join(tempfile.mkdtemp(), "tagteam-review-gone")
+        sh(repo, "git", "worktree", "add", "--detach", gone)
+        sandbox._mark(gone)
+        shutil.rmtree(gone)
+        os.symlink(repo, gone)                                   # the old path now resolves to the main checkout
+        os.utime(repo, (time.time() - 3 * 3600,) * 2)
+        sandbox._clear_stale(repo, 7200)
+        self.assertTrue(os.path.isdir(os.path.join(repo, ".git")))
+        self.assertEqual(pathlib.Path(repo, "dirty.txt").read_text(), "uncommitted\n")
+        admin = [a for _, a in sandbox._marked(repo)][0]
+        with open(os.path.join(admin, "gitdir"), "w") as f:      # a marker whose registration names the main checkout
+            f.write(os.path.join(repo, ".git") + "\n")
+        os.unlink(gone)
+        sandbox._clear_stale(repo, 7200)
+        self.assertEqual(pathlib.Path(repo, "dirty.txt").read_text(), "uncommitted\n")
+
     def test_review_worktrees_are_marked_and_removed(self):
         repo = make_repo()
         with sandbox.checkout(repo, changes.snapshot(repo)) as path:
-            self.assertIn(os.path.realpath(path), sandbox._owned(repo))
+            self.assertIn(os.path.realpath(path), [os.path.realpath(p) for p, _ in sandbox._marked(repo)])
         self.assertEqual(len(worktrees(repo)), 1)
 
     def test_temp_dir_inside_repo_falls_back_to_cwd(self):

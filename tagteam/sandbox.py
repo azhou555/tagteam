@@ -2,7 +2,6 @@
 import concurrent.futures as cf
 import contextlib
 import json
-import glob
 import hashlib
 import os
 import shutil
@@ -42,40 +41,55 @@ def _mark(path):
         pass
 
 
-def _owned(repo):
-    """Real paths of the worktrees tagteam marked. A name or a location is no proof: a user's own checkout can be
-    called tagteam-review-*, and the main worktree has no admin dir under worktrees/, so it is never here."""
-    common = os.path.join(repo, changes.git(repo, "rev-parse", "--git-common-dir").strip())
-    out = set()
-    for admin in glob.glob(os.path.join(common, "worktrees", "*")):
+def _read(p):
+    with open(p) as f:
+        return f.read().strip()
+
+
+def _marked(repo):
+    """[(checkout path, admin dir)] for each linked worktree tagteam marked. The admin dirs are listed directly: the
+    main checkout has none, and a name or a location proves nothing (a user's checkout can be tagteam-review-*)."""
+    root = os.path.join(repo, changes.git(repo, "rev-parse", "--git-common-dir").strip(), "worktrees")
+    out = []
+    for name in os.listdir(root) if os.path.isdir(root) else []:
+        admin = os.path.join(root, name)
         try:
             if os.path.exists(os.path.join(admin, MARK)):
-                with open(os.path.join(admin, "gitdir")) as f:
-                    out.add(os.path.realpath(os.path.dirname(f.read().strip())))
+                out.append((os.path.dirname(_read(os.path.join(admin, "gitdir"))), admin))
         except OSError:
             continue
     return out
 
 
+def _is_registration(path, admin):
+    """Whether `path` is still exactly that linked worktree: a real dir (not a symlink to somewhere else) whose
+    `.git` is a file pointing back at `admin`. A main checkout's `.git` is a dir, so it never passes."""
+    dotgit = os.path.join(path, ".git")
+    if os.path.islink(path) or os.path.islink(dotgit) or not os.path.isfile(dotgit):
+        return False
+    try:
+        pointer = _read(dotgit)
+    except OSError:
+        return False
+    return pointer.startswith("gitdir: ") and os.path.realpath(pointer[8:]) == os.path.realpath(admin)
+
+
 def _clear_stale(repo, stale_s):
-    """Drop this tool's own leftovers (a killed review): worktrees tagteam marked, missing or idle past `stale_s`,
-    which must exceed any live review's deadline."""
-    owned, cur = _owned(repo), None
-    for line in changes.git(repo, "worktree", "list", "--porcelain").splitlines() + [""]:
-        if line.startswith("worktree "):
-            cur = {"path": line[9:], "prunable": False}
-        elif line.startswith("prunable") and cur:
-            cur["prunable"] = True
-        elif not line and cur:
-            p = cur["path"]
-            if os.path.realpath(p) in owned:
-                try:
-                    old = time.time() - os.path.getmtime(p) > stale_s
-                except OSError:
-                    old = True
-                if cur["prunable"] or old:
-                    _remove(repo, p)
-            cur = None
+    """Drop this tool's own leftovers (a killed review): marked worktrees whose checkout is gone, or idle past
+    `stale_s`, which must exceed any live review's deadline. Deletes nothing git itself won't remove."""
+    for path, admin in _marked(repo):
+        if not os.path.lexists(path):
+            shutil.rmtree(admin, ignore_errors=True)        # what `git worktree prune` does for this one entry
+            continue
+        if not _is_registration(path, admin):
+            state.log("sandbox leftover kept: its path is no longer that worktree", path=path, admin=admin)
+            continue
+        try:
+            if time.time() - os.path.getmtime(path) <= stale_s:
+                continue
+            changes.git(repo, "worktree", "remove", "-f", "-f", path)
+        except (RuntimeError, OSError) as e:
+            state.log("sandbox leftover kept: git would not remove it", path=path, error=repr(e))
 
 
 def _worktree(repo, commit):
