@@ -613,3 +613,22 @@ Evidence: 125 past verdicts; median finding confidence 0.98, none under 0.6 (`mi
       waiting to approve that plan.
 - [ ] Recall: consider 2 reviewers for small changes, or a second pass, now that agy/opencode are free
 - [ ] Later: round-2 header says "Round 2" on round 3; prior findings JSON carries internal fields
+
+## Root-cause rubric line (2026-11-28)
+Question: would a pstack "Fix Root Causes" line in `kind.code` ("a new guard, fallback, default, or retry is a fix
+only if the state it handles is legitimate; if it masks a bug upstream, say where that state is first produced")
+surface findings Codex misses today?
+- [x] scripts/rubric_eval.py reads each run's saved `<agent>-*/prompt.txt` (any reviewer, not only Copilot session
+      logs), `--select guards` picks code reviews whose diff adds 5+ guard-like lines, `--reps N` runs each
+      rubric N times, and the report queues every major+ finding the recorded review didn't raise for labeling
+- [x] Replayed 12 Codex cases (~8 distinct turns; 11 on the review-time snapshot, 1 on HEAD), old and new rubric,
+      2 reps each: 48 runs, 0 failures
+- [x] Result: not adopted; rubrics.toml unchanged. Like-for-like, major+ findings absent from one other run:
+      old-2 vs old-1 = 8 (noise floor), new-1 vs old-1 = 12, new-2 vs old-2 = 13 (same-file-and-similar-claim
+      matching: 14 vs 21 and 21). So the line shifts which findings Codex reports somewhat more than rerun noise
+      does, and new runs raised a few more major+ in total (80 vs 72). But none of the 31 new-only findings is the
+      shape the line targets (a guard, fallback, or retry masking a bug upstream). The 3 that mention "fallback"
+      name tagteam's own quota and all-own fallbacks. One noise pair and ~8 distinct turns is thin, and the corpus
+      may hold few masking guards, so this shows no gain here, not that none is possible.
+- [x] Report queues a rerun finding for labeling unless the same file has a similar claim (`_same_defect`); a
+      nearby line alone no longer hides it

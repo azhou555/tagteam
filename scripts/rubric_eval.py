@@ -1,18 +1,18 @@
-"""Replay past Copilot reviews under two rubric versions and compare what each reports.
+"""Replay past reviews under two rubric versions and compare what each reports.
 
-    python3 scripts/rubric_eval.py extract OUT [--n 10]    # past runs whose Copilot review raised major+ findings
-    python3 scripts/rubric_eval.py run OUT [--old HEAD]    # re-run Copilot on each case, old and new rubric
-    python3 scripts/rubric_eval.py report OUT              # OUT/report.md; reads labels from OUT/labels.md
+    python3 scripts/rubric_eval.py extract OUT [--agent codex] [--select major|guards] [--n 10]
+    python3 scripts/rubric_eval.py run OUT [--old HEAD] [--reps 1]   # re-run each case, old and new rubric
+    python3 scripts/rubric_eval.py report OUT                        # OUT/report.md; labels from OUT/labels.md
 
-The prompts come from Copilot's own session logs (~/.copilot/session-state), matched to tagteam runs by time and
-content. Each case is re-run in a worktree of the review-time snapshot when git still has it, else of HEAD; both
-rubric versions always get the same tree. `run` spends 2 Copilot premium requests per case and is resumable.
-Only reads ~/.tagteam; never writes tagteam's state.
+`extract` takes the prompt each reviewer saw from the run's `<agent>-*/prompt.txt`. `--select major` picks runs
+whose recorded review raised major+ findings; `--select guards` picks code reviews whose diff adds guard-like lines
+(try/except, None checks, fallbacks, retries). Each case is re-run in a worktree of the review-time snapshot when
+git still has it, else of HEAD; every variant gets the same tree. `run` spends 2 x reps reviews per case and is
+resumable; use a fresh OUT per experiment, since resuming trusts whatever results OUT already holds. Only reads ~/.tagteam; never writes tagteam's state.
 """
 import argparse
 import concurrent.futures as cf
 import difflib
-import glob
 import json
 import os
 import pathlib
@@ -22,67 +22,49 @@ import subprocess
 import sys
 import time
 import tomllib
-from datetime import datetime
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from tagteam import changes, config, core, harnesses, runner, sandbox, state, verdict  # noqa: E402
 
 RUNS = state.HOME / "state" / "runs"
-SESSIONS = pathlib.Path.home() / ".copilot" / "session-state"
 HEADER = re.compile(r"You are (\w+), reviewing work that another AI coding agent \((\w+)\)")
 BODY_STARTS = ("The user's request this turn:\n", "## Git activity this turn\n", "\n## Review task: ")
 OUTPUT_START = "Respond with ONLY a JSON object"
+SANDBOX = re.compile(r"you may read any file under (\S+) for context")
+GUARD = re.compile(r"^\+(?!\+\+).*(\bexcept\b|\btry:|\bis None\b|\bfallback\b|\bretry\b|\bretries\b|\?\?|\|\| |"
+                   r"\bor \[\]|\bor \{\}|\bif not \w|\.get\(|catch\s*\(|return None|\bguard)", re.M)
 SECTION = re.compile(r"^### (.+?) \((?:added|modified|deleted|renamed)[^)]*lines changed\)$", re.M)
 RANK = verdict.RANK
+UPSTREAM = re.compile(r"upstream|root cause|first produced|masks|papers? over|hides the|symptom|at the source", re.I)
+DEADLINE = 600
 
 
-def _epoch(run_id):
-    return time.mktime(time.strptime(run_id.split("-")[0], "%Y%m%dT%H%M%S"))
+def _recorded(workdir):
+    """The recorded findings, or None when the review is missing or failed (its result is null)."""
+    result = json.load(open(workdir / "result.json")).get("result") if os.path.exists(workdir / "result.json") else None
+    return None if result is None else result.get("findings") or []
 
 
-def _copilot_prompts():
-    """[(start_epoch, sandbox_cwd, prompt)] for every Copilot session that was a tagteam review."""
-    out = []
-    for f in glob.glob(str(SESSIONS / "*" / "events.jsonl")):
-        start = cwd = prompt = None
-        for line in open(f):
-            e = json.loads(line)
-            if e["type"] == "session.start":
-                start = datetime.fromisoformat(e["data"]["startTime"].replace("Z", "+00:00")).timestamp()
-                cwd = e["data"].get("context", {}).get("cwd")
-            elif e["type"] == "user.message":
-                prompt = e["data"]["content"]
-                break
-        if start and prompt and HEADER.match(prompt):
-            out.append((start, cwd, prompt))
-    return out
-
-
-def _recorded(run_dir):
-    for p in glob.glob(str(run_dir / "copilot-*" / "result.json")):
-        return (json.load(open(p)).get("result") or {}).get("findings") or []
-    return None
-
-
-def extract(out, n):
-    prompts = _copilot_prompts()
+def extract(out, n, agent, select):
     cases = []
     for req_path in sorted(RUNS.glob("*/request.json"), reverse=True):
         req = json.load(open(req_path))
-        repo, tasks = req.get("repo"), req.get("assignments", {}).get("copilot")
-        if not tasks or not repo or repo.startswith("/private/") or not os.path.isdir(repo):
+        repo = req.get("repo")
+        if not repo or repo.startswith("/private/") or not os.path.isdir(repo):
             continue
-        found = _recorded(req_path.parent)
-        if not found or not any(RANK[f["severity"]] <= RANK["major"] for f in found):
-            continue
-        t0, paths = _epoch(req["run_id"]), [p for t in tasks for p in t["paths"]]
-        match = [(s, c, p) for s, c, p in prompts if t0 - 5 <= s <= t0 + 300
-                 and req.get("intent", "")[:200] in p and all(f"### {_tilde(x)} (" in p for x in paths)]
-        if len(match) != 1:
-            continue
-        _, cwd, prompt = match[0]
-        cases.append({"run_id": req["run_id"], "repo": repo, "intent": req.get("intent", ""), "round": req["round"],
-                      "sandbox": cwd, "prompt": prompt, "recorded": found})
+        for workdir in sorted(req_path.parent.glob(f"{agent}-*")):
+            found = _recorded(workdir)
+            if found is None or not (workdir / "prompt.txt").exists():
+                continue
+            prompt = (workdir / "prompt.txt").read_text()
+            if select == "major" and not any(RANK[f["severity"]] <= RANK["major"] for f in found):
+                continue
+            if select == "guards" and ("\n## Review task: code" not in prompt or len(GUARD.findall(prompt)) < 5):
+                continue
+            cases.append({"run_id": req["run_id"], "agent": agent, "repo": repo, "intent": req.get("intent", ""),
+                          "round": req["round"], "sandbox": SANDBOX.search(prompt).group(1), "prompt": prompt,
+                          "recorded": found})
+            break
         if len(cases) == n:
             break
     out.mkdir(parents=True, exist_ok=True)
@@ -90,10 +72,6 @@ def extract(out, n):
         for c in cases:
             f.write(json.dumps(c) + "\n")
     print(f"{len(cases)} cases -> {out / 'cases.jsonl'}")
-
-
-def _tilde(path):
-    return runner._tilde(path)
 
 
 def _rubric(rev):
@@ -156,10 +134,10 @@ def _run_variant(case_dir, case, variant, rubric, cwd, opts):
     vdir.mkdir(parents=True, exist_ok=True)
     prompt = rewrite(case["prompt"], rubric, case["sandbox"], cwd)
     (vdir / "prompt.txt").write_text(prompt)
-    rv = harnesses.get("copilot").reviewer
-    argv, stdin, out_file = rv.argv(prompt, opts, str(vdir), 300, cwd)
+    rv = harnesses.get(case["agent"]).reviewer
+    argv, stdin, out_file = rv.argv(prompt, opts[case["agent"]], str(vdir), DEADLINE, cwd)
     t0 = time.time()
-    stdout, stderr, rc, timed_out = runner._spawn(argv, stdin, cwd, 300)
+    stdout, stderr, rc, timed_out = runner._spawn(argv, stdin, cwd, DEADLINE)
     result = None if timed_out else rv.parse(stdout, out_file)
     json.dump({"result": result, "rc": rc, "timed_out": timed_out, "duration": round(time.time() - t0, 1),
                "stdout_tail": (stdout or "")[-4000:], "stderr_tail": (stderr or "")[-2000:]},
@@ -168,6 +146,7 @@ def _run_variant(case_dir, case, variant, rubric, cwd, opts):
 
 
 def _run_case(out, case, rubrics, opts):
+    """rubrics: {variant name: rubric}, every variant reviewed on the same tree."""
     case_dir = out / case["run_id"]
     case_dir.mkdir(exist_ok=True)
     if all((case_dir / v / "result.json").exists() for v in rubrics):
@@ -182,10 +161,15 @@ def _run_case(out, case, rubrics, opts):
             list(ex.map(lambda kv: _run_variant(case_dir, case, kv[0], kv[1], cwd, opts), rubrics.items()))
 
 
-def run(out, old, jobs):
+def _variants(reps):
+    return [f"{v}-{i}" if reps > 1 else v for v in ("old", "new") for i in range(1, reps + 1)]
+
+
+def run(out, old, jobs, reps):
     cases = [json.loads(l) for l in open(out / "cases.jsonl")]
-    rubrics = {"old": _rubric(old), "new": _rubric("WORKING")}
-    opts = config.load()["reviewers"].get("copilot", {})
+    by_name = {"old": _rubric(old), "new": _rubric("WORKING")}
+    rubrics = {v: by_name[v.split("-")[0]] for v in _variants(reps)}
+    opts = {a: config.load()["reviewers"].get(a, {}) for a in {c["agent"] for c in cases}}
     with cf.ThreadPoolExecutor(jobs) as ex:
         for f in cf.as_completed([ex.submit(_run_case, out, c, rubrics, opts) for c in cases]):
             if f.exception():
@@ -213,6 +197,13 @@ def _refound(f, findings):
     return None
 
 
+def _same_defect(f, findings):
+    """Stricter than _refound: the same file and a similar claim. A nearby line alone isn't enough to call a finding
+    a repeat, so a distinct bug next to a recorded one still reaches the labeling queue."""
+    return any(g["file"] == f["file"] and
+               difflib.SequenceMatcher(None, g["claim"].lower(), f["claim"].lower()).ratio() > 0.45 for g in findings)
+
+
 def _row(f):
     loc = f"{f['file']}:{f['line']}" if f.get("line") else f["file"]
     return f"| {f['severity']} | {f['confidence']:.2f} | `{loc}` | {f['claim'][:160].replace('|', '/')} |"
@@ -222,15 +213,17 @@ def report(out):
     cfg = config.load()
     cases = [json.loads(l) for l in open(out / "cases.jsonl")]
     labels = _labels(out)
-    stats = {v: {"blocks": 0, "sev": {k: 0 for k in RANK}, "conf": [], "failed": 0, "real": 0, "noise": 0}
-             for v in ("recorded", "old", "new")}
+    ran = sorted({p.parent.name for p in out.glob("*/*/result.json")}, key=lambda v: (v.split("-")[0] != "old", v))
+    names = ["recorded"] + ran
+    stats = {v: {"blocks": 0, "sev": {k: 0 for k in RANK}, "conf": [], "failed": 0, "real": 0, "noise": 0,
+                 "added": 0, "upstream": 0, "added_real": 0, "added_noise": 0} for v in names}
     lines, label_lines = ["# Rubric replay", ""], ["# Label each recorded finding: replace `[ ]` with `[real]` or "
                                                    "`[noise]`", ""]
     for case in cases:
         d = out / case["run_id"]
         tree = json.loads((d / "tree.json").read_text()) if (d / "tree.json").exists() else {}
         res = {"recorded": case["recorded"]}
-        for v in ("old", "new"):
+        for v in ran:
             r = json.load(open(d / v / "result.json")) if (d / v / "result.json").exists() else {}
             res[v] = (r.get("result") or {}).get("findings") if r.get("result") else None
         lines += [f"## {case['run_id']} · {case['repo']}",
@@ -242,7 +235,7 @@ def report(out):
                 s["failed"] += 1
                 lines += [f"**{v}**: no result", ""]
                 continue
-            action, _, _ = verdict.decide({"copilot": {"findings": [dict(f) for f in fs]}}, cfg, 1)
+            action, _, _ = verdict.decide({case["agent"]: {"findings": [dict(f) for f in fs]}}, cfg, 1)
             s["blocks"] += action == "block"
             for f in fs:
                 s["sev"][f["severity"]] += 1
@@ -255,20 +248,37 @@ def report(out):
                 continue
             label_lines.append(f"- [{labels.get(k, ' ')}] {k} [{f['severity']}] `{f['file']}:{f['line']}` {f['claim']}"
                                + (f"\n  Evidence: {f['evidence'][:300]}" if f.get("evidence") else ""))
-            for v in ("old", "new"):
+            for v in ran:
                 g = res[v] and _refound(f, res[v])
                 if g and RANK[g["severity"]] <= RANK["major"] and k in labels:
                     stats[v][labels[k]] += 1
             if k in labels:
                 stats["recorded"][labels[k]] += 1
-    head = ["| | recorded | old rubric | new rubric |", "|---|---|---|---|"]
+        for v in ran:      # major+ findings the recorded review didn't raise: the rubric's possible gains, or noise
+            for j, f in enumerate(res[v] or []):
+                if RANK[f["severity"]] > RANK["major"] or _same_defect(f, case["recorded"]):
+                    continue
+                k, up = f"{case['run_id']}/{v}#{j}", bool(UPSTREAM.search(" ".join(
+                    str(f.get(x) or "") for x in ("claim", "evidence", "suggested_fix"))))
+                stats[v]["added"] += 1
+                stats[v]["upstream"] += up
+                if k in labels:
+                    stats[v]["added_" + labels[k]] += 1
+                label_lines.append(f"- [{labels.get(k, ' ')}] {k} (added{', upstream' if up else ''}) [{f['severity']}] "
+                                   f"`{f['file']}:{f['line']}` {f['claim']}"
+                                   + (f"\n  Evidence: {f['evidence'][:300]}" if f.get("evidence") else ""))
+    head = ["| | " + " | ".join(names) + " |", "|---" * (len(names) + 1) + "|"]
     for name, fn in [("would block", lambda s: s["blocks"]), ("no result", lambda s: s["failed"]),
                      *[(sev, lambda s, sev=sev: s["sev"][sev]) for sev in RANK],
                      ("median confidence", lambda s: f"{statistics.median(s['conf']):.2f}" if s["conf"] else "-"),
                      ("confidence < 0.6", lambda s: sum(c < 0.6 for c in s["conf"])),
                      ("labeled real, kept at major+", lambda s: s["real"]),
-                     ("labeled noise, kept at major+", lambda s: s["noise"])]:
-        head.append(f"| {name} | " + " | ".join(str(fn(stats[v])) for v in ("recorded", "old", "new")) + " |")
+                     ("labeled noise, kept at major+", lambda s: s["noise"]),
+                     ("added major+ (not recorded)", lambda s: s["added"]),
+                     ("added, upstream wording (candidate)", lambda s: s["upstream"]),
+                     ("added, labeled real", lambda s: s["added_real"]),
+                     ("added, labeled noise", lambda s: s["added_noise"])]:
+        head.append(f"| {name} | " + " | ".join(str(fn(stats[v])) for v in names) + " |")
     (out / "report.md").write_text("\n".join(lines[:2] + [f"{len(cases)} cases", ""] + head + [""] + lines[2:]))
     if not (out / "labels.md").exists():
         (out / "labels.md").write_text("\n".join(label_lines) + "\n")
@@ -281,10 +291,13 @@ def main():
     ap.add_argument("cmd", choices=["extract", "run", "report"])
     ap.add_argument("out", type=pathlib.Path)
     ap.add_argument("--n", type=int, default=10)
+    ap.add_argument("--agent", default="codex", help="whose saved reviews to replay")
+    ap.add_argument("--select", choices=["major", "guards"], default="major")
+    ap.add_argument("--reps", type=int, default=1, help="reviews per rubric version per case")
     ap.add_argument("--old", default="HEAD", help="git rev of the old rubrics.toml (default HEAD)")
     ap.add_argument("--jobs", type=int, default=3)
     a = ap.parse_args()
-    {"extract": lambda: extract(a.out, a.n), "run": lambda: run(a.out, a.old, a.jobs),
+    {"extract": lambda: extract(a.out, a.n, a.agent, a.select), "run": lambda: run(a.out, a.old, a.jobs, a.reps),
      "report": lambda: report(a.out)}[a.cmd]()
 
 
