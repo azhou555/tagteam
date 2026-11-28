@@ -636,7 +636,7 @@ surface findings Codex misses today?
 
 ## Open bugs from the replay triage (2026-11-28)
 65 distinct major+ findings Codex raised in the 12 replayed tagteam cases, each traced against main 77e7bca:
-31 still present, 17 fixed since (mostly 2206710 Phase D and 77e7bca #18), 8 not bugs (documented behavior or
+31 still present, 15 fixed since (mostly 2206710 Phase D and 77e7bca #18), 7 not bugs (documented behavior or
 unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.md. Ranked by user impact.
 - [ ] **Data loss: stale-worktree cleanup deletes by name and age.** `sandbox._clear_stale` removes any worktree
       whose basename starts with `tagteam-review-` and whose root dir mtime is 2h+ old, then `shutil.rmtree`s
