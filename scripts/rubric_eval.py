@@ -61,6 +61,7 @@ def extract(out, n, agent, select):
                 continue
             if select == "guards" and ("\n## Review task: code" not in prompt or len(GUARD.findall(prompt)) < 5):
                 continue
+            core._unsandbox({"findings": found}, SANDBOX.search(prompt).group(1))    # saved before tagteam did this
             cases.append({"run_id": req["run_id"], "agent": agent, "repo": repo, "intent": req.get("intent", ""),
                           "round": req["round"], "sandbox": SANDBOX.search(prompt).group(1), "prompt": prompt,
                           "recorded": found})
@@ -153,9 +154,13 @@ def _run_case(out, case, rubrics, opts):
     case_dir.mkdir(exist_ok=True)
     if all((case_dir / v / "result.json").exists() for v in rubrics):
         return
-    commit = _snapshot_commit(case)
-    tree = changes.git(case["repo"], "rev-parse", f"{commit or 'HEAD'}^{{tree}}").strip()
-    (case_dir / "tree.json").write_text(json.dumps({"snapshot": bool(commit), "tree": tree}))
+    pinned = case_dir / "tree.json"      # a resumed case reviews the tree its finished variants saw, not today's HEAD
+    if pinned.exists():
+        tree = json.loads(pinned.read_text())["tree"]
+    else:
+        commit = _snapshot_commit(case)
+        tree = changes.git(case["repo"], "rev-parse", f"{commit or 'HEAD'}^{{tree}}").strip()
+        pinned.write_text(json.dumps({"snapshot": bool(commit), "tree": tree}))
     with sandbox.checkout(case["repo"], tree) as cwd:
         if cwd == os.getcwd() or cwd == case["repo"]:
             raise RuntimeError(f"no sandbox for {case['run_id']}; refusing to review in place")
@@ -230,7 +235,7 @@ def report(out):
             res[v] = (r.get("result") or {}).get("findings") if r.get("result") else None
         lines += [f"## {case['run_id']} · {case['repo']}",
                   f"Request: {case['intent'][:200]!r} · round {case['round']} · tree: "
-                  f"{'review-time snapshot' if tree.get('snapshot') else 'HEAD (snapshot gone)'}", ""]
+                  f"{'matched tagteam-review snapshot' if tree.get('snapshot') else 'HEAD (snapshot gone)'}", ""]
         for v, fs in res.items():
             s = stats[v]
             if fs is None:
