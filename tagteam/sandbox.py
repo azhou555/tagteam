@@ -55,7 +55,8 @@ def _marked(repo):
         admin = os.path.join(root, name)
         try:
             if os.path.exists(os.path.join(admin, MARK)):
-                out.append((os.path.dirname(_read(os.path.join(admin, "gitdir"))), admin))
+                dotgit = os.path.join(admin, _read(os.path.join(admin, "gitdir")))   # relative with useRelativePaths
+                out.append((os.path.dirname(os.path.normpath(dotgit)), admin))
         except OSError:
             continue
     return out
@@ -71,7 +72,8 @@ def _is_registration(path, admin):
         pointer = _read(dotgit)
     except OSError:
         return False
-    return pointer.startswith("gitdir: ") and os.path.realpath(pointer[8:]) == os.path.realpath(admin)
+    return pointer.startswith("gitdir: ") and \
+        os.path.realpath(os.path.join(path, pointer[8:])) == os.path.realpath(admin)        # relative to the checkout
 
 
 def _clear_stale(repo, stale_s):

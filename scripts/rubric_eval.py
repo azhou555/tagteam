@@ -9,12 +9,14 @@ whose recorded review raised major+ findings; `--select guards` picks code revie
 (try/except, None checks, fallbacks, retries). Each case is re-run in a worktree of the review-time snapshot when
 git still has it, else of HEAD; every variant gets the same tree. `run` spends 2 x reps reviews per case and is
 resumable: OUT/manifest.json pins the variants, cases, reviewer options and rubric text, and a resume that changes
-them stops. Not pinned: a reviewer CLI's own default model when tagteam's `model` is empty (set one to pin it), and
-two invocations on one OUT at once (don't). Only reads ~/.tagteam; never writes tagteam's state.
+them stops. A resume also needs an explicit reviewer `model`, since an empty one
+leaves it to the CLI's default. One invocation per OUT at a time (OUT/.lock). Only reads ~/.tagteam; never writes tagteam's state.
 """
 import argparse
 import concurrent.futures as cf
+import contextlib
 import difflib
+import fcntl
 import hashlib
 import json
 import os
@@ -191,6 +193,18 @@ def _cases(out):
     return [json.loads(l) for l in raw.decode().splitlines()], hashlib.sha256(raw).hexdigest()
 
 
+@contextlib.contextmanager
+def _exclusive(out):
+    """One invocation per OUT at a time, from reading its inputs to writing its last result."""
+    out.mkdir(parents=True, exist_ok=True)
+    with open(out / ".lock", "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(f"another rubric_eval is using {out}")
+        yield
+
+
 def _replayed(out):
     """Any per-case replay artifact: a result, or the tree a case was pinned to before its first result."""
     return any(out.glob("*/*/result.json")) or any(out.glob("*/tree.json"))
@@ -202,6 +216,9 @@ def _pin(out, manifest):
     p = out / "manifest.json"
     if not p.exists() and _replayed(out):
         sys.exit(f"{out} holds results with no manifest, so their inputs are unknown; use a fresh OUT")
+    if p.exists() and any(not o.get("model") for o in manifest["reviewers"].values()):
+        sys.exit(f"{p}: resuming needs a pinned reviewer model, and an empty `model` leaves it to the CLI's default, "
+                 "which may have changed; set reviewers.<agent>.model or use a fresh OUT")
     if p.exists() and json.loads(p.read_text()) != manifest:
         sys.exit(f"{p} was written with other variants, cases, reviewer options, or rubrics; use a fresh OUT for a new experiment")
     state.write_json(p, manifest)
@@ -341,8 +358,9 @@ def main():
     ap.add_argument("--jobs", type=int, default=3)
     a = ap.parse_args()
     a.out = a.out.resolve()      # reviewers run from a temp checkout and write their output under OUT
-    {"extract": lambda: extract(a.out, a.n, a.agent, a.select), "run": lambda: run(a.out, a.old, a.jobs, a.reps),
-     "report": lambda: report(a.out)}[a.cmd]()
+    with _exclusive(a.out):
+        {"extract": lambda: extract(a.out, a.n, a.agent, a.select), "run": lambda: run(a.out, a.old, a.jobs, a.reps),
+         "report": lambda: report(a.out)}[a.cmd]()
 
 
 if __name__ == "__main__":

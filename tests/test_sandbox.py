@@ -502,6 +502,22 @@ class Hardening(unittest.TestCase):
         sandbox._clear_stale(repo, 7200)
         self.assertEqual(pathlib.Path(repo, "dirty.txt").read_text(), "uncommitted\n")
 
+    def test_relative_worktree_links_keep_a_fresh_one_and_clear_an_idle_one(self):
+        repo = make_repo()
+        sh(repo, "git", "config", "worktree.useRelativePaths", "true")
+        base = tempfile.mkdtemp()
+        old, fresh = (os.path.join(base, f"tagteam-review-{n}") for n in ("old", "fresh"))
+        for d in (old, fresh):
+            sh(repo, "git", "worktree", "add", "--detach", d)
+            sandbox._mark(d)
+        self.assertFalse(pathlib.Path(fresh, ".git").read_text().split()[1].startswith("/"))   # links are relative
+        os.utime(old, (time.time() - 3 * 3600,) * 2)
+        sandbox._clear_stale(repo, 7200)
+        names = " ".join(worktrees(repo))
+        self.assertNotIn("tagteam-review-old", names)
+        self.assertIn("tagteam-review-fresh", names)
+        sh(fresh, "git", "status")                               # its registration is intact
+
     def test_review_worktrees_are_marked_and_removed(self):
         repo = make_repo()
         with sandbox.checkout(repo, changes.snapshot(repo)) as path:
