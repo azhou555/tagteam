@@ -33,7 +33,7 @@ RUNS = state.HOME / "state" / "runs"
 HEADER = re.compile(r"You are (\w+), reviewing work that another AI coding agent \((\w+)\)")
 BODY_STARTS = ("The user's request this turn:\n", "## Git activity this turn\n", "\n## Review task: ")
 OUTPUT_START = "Respond with ONLY a JSON object"
-SANDBOX = re.compile(r"you may read any file under (\S+) for context")
+SANDBOX = re.compile(r"you may read any file under (.+?) for context\.?$", re.M)
 GUARD = re.compile(r"^\+(?!\+\+).*(\bexcept\b|\btry:|\bis None\b|\bfallback\b|\bretry\b|\bretries\b|\?\?|\|\| |"
                    r"\bor \[\]|\bor \{\}|\bif not \w|\.get\(|catch\s*\(|return None|\bguard)", re.M)
 SECTION = re.compile(r"^### (.+?) \((?:added|modified|deleted|renamed)[^)]*lines changed\)$", re.M)
@@ -64,14 +64,18 @@ def extract(out, n, agent, select):
                 continue
             if select == "guards" and ("\n## Review task: code" not in prompt or len(GUARD.findall(prompt)) < 5):
                 continue
-            core._unsandbox({"findings": found}, SANDBOX.search(prompt).group(1))    # saved before tagteam did this
+            root = SANDBOX.search(prompt)
+            if not root:
+                print(f"skipped {workdir}: no checkout path in its prompt", file=sys.stderr)
+                continue
+            core._unsandbox({"findings": found}, root.group(1))    # saved before tagteam did this
             cases.append({"run_id": req["run_id"], "agent": agent, "repo": repo, "intent": req.get("intent", ""),
-                          "round": req["round"], "sandbox": SANDBOX.search(prompt).group(1), "prompt": prompt,
+                          "round": req["round"], "sandbox": root.group(1), "prompt": prompt,
                           "recorded": found})
             break
         if len(cases) == n:
             break
-    if (out / "manifest.json").exists() or any(out.glob("*/*/result.json")):
+    if (out / "manifest.json").exists() or _replayed(out):
         sys.exit(f"{out} already holds replay results; extract into a fresh OUT")
     out.mkdir(parents=True, exist_ok=True)
     with open(out / "cases.jsonl", "w") as f:
@@ -187,11 +191,16 @@ def _cases(out):
     return [json.loads(l) for l in raw.decode().splitlines()], hashlib.sha256(raw).hexdigest()
 
 
+def _replayed(out):
+    """Any per-case replay artifact: a result, or the tree a case was pinned to before its first result."""
+    return any(out.glob("*/*/result.json")) or any(out.glob("*/tree.json"))
+
+
 def _pin(out, manifest):
     """The experiment's inputs, fixed by its first run: a resume with other variants, cases, or rubric text would mix
     results from two experiments under one name, so it stops instead."""
     p = out / "manifest.json"
-    if not p.exists() and any(out.glob("*/*/result.json")):
+    if not p.exists() and _replayed(out):
         sys.exit(f"{out} holds results with no manifest, so their inputs are unknown; use a fresh OUT")
     if p.exists() and json.loads(p.read_text()) != manifest:
         sys.exit(f"{p} was written with other variants, cases, reviewer options, or rubrics; use a fresh OUT for a new experiment")
