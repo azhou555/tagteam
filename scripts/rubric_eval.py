@@ -186,7 +186,7 @@ def run(out, old, jobs, reps):
     cases = [json.loads(l) for l in open(out / "cases.jsonl")]
     by_name = {"old": _rubric(old), "new": _rubric("WORKING")}
     rubrics = {v: by_name[v.split("-")[0]] for v in _variants(reps)}
-    _pin(out, {"variants": list(rubrics), "cases": [c["run_id"] for c in cases],
+    _pin(out, {"variants": list(rubrics), "cases": hashlib.sha256((out / "cases.jsonl").read_bytes()).hexdigest(),
                "rubrics": {k: hashlib.sha256(json.dumps(r, sort_keys=True).encode()).hexdigest() for k, r in by_name.items()}})
     opts = {a: config.load()["reviewers"].get(a, {}) for a in {c["agent"] for c in cases}}
     with cf.ThreadPoolExecutor(jobs) as ex:
