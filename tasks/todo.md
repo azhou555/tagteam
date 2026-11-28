@@ -633,3 +633,40 @@ surface findings Codex misses today?
       may hold few masking guards, so this shows no gain here, not that none is possible.
 - [x] Report queues a rerun finding for labeling unless the same file has a similar claim (`_same_defect`); a
       nearby line alone no longer hides it
+
+## Open bugs from the replay triage (2026-11-28)
+65 distinct major+ findings Codex raised in the 12 replayed tagteam cases, each traced against main 77e7bca:
+31 still present, 17 fixed since (mostly 2206710 Phase D and 77e7bca #18), 8 not bugs (documented behavior or
+unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.md. Ranked by user impact.
+- [ ] **Data loss: stale-worktree cleanup deletes by name and age.** `sandbox._clear_stale` removes any worktree
+      whose basename starts with `tagteam-review-` and whose root dir mtime is 2h+ old, then `shutil.rmtree`s
+      it, the main worktree included. Reproduced in a scratch repo: a repo named `tagteam-review-mine` (its
+      `.git` and an uncommitted file) and its linked worktree `tagteam-review-feature` (uncommitted `wip.txt`)
+      were both deleted. Fix: own only paths directly under the realpath of `tempfile.gettempdir()` (where
+      `_worktree` makes them), and never the first `worktree list` entry. Runs at every review and heal tick.
+- [ ] Canary re-enables a reviewer the real repo was never checked for: `sandbox.Watch` logs and swallows git
+      errors, `after()` returns empty, `doctor.probe` reads that as clean (sandbox.py:230-250, doctor.py:112-125)
+- [ ] Canary write is lost when the user also edits the repo: `REPO_CHANGED` returns before `sandbox.written`,
+      so heal logs inconclusive instead of latching (doctor.py:115-117, heal.py:273-287)
+- [ ] A review with no verdict still advances the baseline and clears `hold`: `covered` is true on the
+      no-plan, skip, and all-failed returns (core.py:647 background, 539-548 foreground). Never retried.
+- [ ] Codex blocking silently off when its tool hooks are unapproved: no Post, no `distrust`, `trusted` stays
+      true, every file `unattributed`, every blocker demoted (ledger.py:236). Worse with the next item.
+- [ ] Codex trust snapshot keeps only the hooks the latest install changed, so stale approvals are forgotten
+      and `doctor`/install undercount waiting hooks (harnesses/codex.py:51-54)
+- [ ] Writes after Stop absorbed into the next baseline: a pending call with `t0 < baseline_ts`, a
+      `run_in_background` Bash (closes with no deltas), or a `skipped` Bash in a huge repo all leave
+      `unreviewed()` false (ledger.py:212-216, core.py:57-60). Outside-repo writes likewise (F28).
+- [ ] An exception from one reviewer (Popen OSError in a fallback) escapes `run_all`, the hook prints `{}`, and a
+      peer's blocker plus the read-only check are dropped (runner.py:147)
+- [ ] Heal canary ignores `.tagteam-off` in the trip repo (heal.py:234-250); canary runs on HEAD, so an
+      uncommitted hook that caused the trip isn't tested (doctor.py:103)
+- [ ] Outside paths shown to reviewers as `~/...` aren't expanded back, so own blockers on them read as not-own
+      (runner.py:42-62, verdict.py:50)
+- [ ] Smaller: stopped review outside git never retried (core.py:58-60); `settle` lacks a repo check
+      (core.py:652); failed Edit on an outside file is reviewed in full (claude.py:41-43); outside-file digest
+      taken after the reviewer read it (core.py:577-616); truncated worktree diffs point at files absent from
+      the checkout (core.py:298); stopped runs still wait the full deadline (core.py:345); weekly spend omits
+      stopped runs (live.py:389); trip-count races in heal (limits.py:238, heal.py:239-244); latch lost when
+      both trips.json writes fail (limits.py:185); Pre snapshot has no timeout (ledger.py:114-118); merges via
+      Bash count as own (ledger.py:142-146); verdict cache ignores ownership (core.py:240-253)

@@ -38,3 +38,11 @@
   It was deleted, and the user said to keep docs in .md files.
 - Rule: design notes and proposals go in `docs/*.md` (or `DESIGN.md`) in the repo, using mermaid for diagrams.
   Don't make an HTML page unless asked.
+
+## A suggestion that comes back reworded is one theme: fix it whole or say why once
+- What happened (2026-11-28): reviewers raised "resuming the eval can mix results" five times across five rounds
+  (lines 152, 154, 157, 177, 145), each worded differently. I declined it twice; tagteam's dedupe saw each
+  rewording as new because the line had moved, and the user saw issues "unresolved after fix rounds".
+- Rule: when a declined suggestion returns in a new form, treat the family as one finding. Fix its root (here: a
+  manifest pinning inputs plus atomic writes, ~25 lines) rather than the instance, or, if declining, name the
+  whole family and the reason in one reply so the next round can drop it.

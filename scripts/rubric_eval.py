@@ -69,6 +69,8 @@ def extract(out, n, agent, select):
             break
         if len(cases) == n:
             break
+    if (out / "manifest.json").exists():
+        sys.exit(f"{out} holds a pinned experiment; extract into a fresh OUT")
     out.mkdir(parents=True, exist_ok=True)
     with open(out / "cases.jsonl", "w") as f:
         for c in cases:
@@ -173,6 +175,16 @@ def _variants(reps):
     return [f"{v}-{i}" if reps > 1 else v for v in ("old", "new") for i in range(1, reps + 1)]
 
 
+def _cases(out):
+    """The experiment's cases, checked against the digest its manifest pinned (if one is pinned yet)."""
+    raw = (out / "cases.jsonl").read_bytes()
+    m = out / "manifest.json"
+    pinned = json.loads(m.read_text()).get("cases") if m.exists() else None
+    if pinned and pinned != hashlib.sha256(raw).hexdigest():
+        sys.exit(f"{out / 'cases.jsonl'} changed since the experiment was pinned")
+    return [json.loads(l) for l in raw.decode().splitlines()]
+
+
 def _pin(out, manifest):
     """The experiment's inputs, fixed by its first run: a resume with other variants, cases, or rubric text would mix
     results from two experiments under one name, so it stops instead."""
@@ -183,7 +195,7 @@ def _pin(out, manifest):
 
 
 def run(out, old, jobs, reps):
-    cases = [json.loads(l) for l in open(out / "cases.jsonl")]
+    cases = _cases(out)
     by_name = {"old": _rubric(old), "new": _rubric("WORKING")}
     rubrics = {v: by_name[v.split("-")[0]] for v in _variants(reps)}
     _pin(out, {"variants": list(rubrics), "cases": hashlib.sha256((out / "cases.jsonl").read_bytes()).hexdigest(),
@@ -230,7 +242,7 @@ def _row(f):
 
 def report(out):
     cfg = config.load()
-    cases = [json.loads(l) for l in open(out / "cases.jsonl")]
+    cases = _cases(out)
     labels = _labels(out)
     ran = json.loads((out / "manifest.json").read_text())["variants"]
     names = ["recorded"] + ran
