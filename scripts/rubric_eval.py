@@ -8,7 +8,9 @@
 whose recorded review raised major+ findings; `--select guards` picks code reviews whose diff adds guard-like lines
 (try/except, None checks, fallbacks, retries). Each case is re-run in a worktree of the review-time snapshot when
 git still has it, else of HEAD; every variant gets the same tree. `run` spends 2 x reps reviews per case and is
-resumable: OUT/manifest.json pins the variants, cases and rubric text, and a resume that changes them stops. Only reads ~/.tagteam; never writes tagteam's state.
+resumable: OUT/manifest.json pins the variants, cases, reviewer options and rubric text, and a resume that changes
+them stops. Not pinned: a reviewer CLI's own default model when tagteam's `model` is empty (set one to pin it), and
+two invocations on one OUT at once (don't). Only reads ~/.tagteam; never writes tagteam's state.
 """
 import argparse
 import concurrent.futures as cf
@@ -69,8 +71,8 @@ def extract(out, n, agent, select):
             break
         if len(cases) == n:
             break
-    if (out / "manifest.json").exists():
-        sys.exit(f"{out} holds a pinned experiment; extract into a fresh OUT")
+    if (out / "manifest.json").exists() or any(out.glob("*/*/result.json")):
+        sys.exit(f"{out} already holds replay results; extract into a fresh OUT")
     out.mkdir(parents=True, exist_ok=True)
     with open(out / "cases.jsonl", "w") as f:
         for c in cases:
@@ -189,6 +191,8 @@ def _pin(out, manifest):
     """The experiment's inputs, fixed by its first run: a resume with other variants, cases, or rubric text would mix
     results from two experiments under one name, so it stops instead."""
     p = out / "manifest.json"
+    if not p.exists() and any(out.glob("*/*/result.json")):
+        sys.exit(f"{out} holds results with no manifest, so their inputs are unknown; use a fresh OUT")
     if p.exists() and json.loads(p.read_text()) != manifest:
         sys.exit(f"{p} was written with other variants, cases, reviewer options, or rubrics; use a fresh OUT for a new experiment")
     state.write_json(p, manifest)
@@ -327,6 +331,7 @@ def main():
     ap.add_argument("--old", default="HEAD", help="git rev of the old rubrics.toml (default HEAD)")
     ap.add_argument("--jobs", type=int, default=3)
     a = ap.parse_args()
+    a.out = a.out.resolve()      # reviewers run from a temp checkout and write their output under OUT
     {"extract": lambda: extract(a.out, a.n, a.agent, a.select), "run": lambda: run(a.out, a.old, a.jobs, a.reps),
      "report": lambda: report(a.out)}[a.cmd]()
 
