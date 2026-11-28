@@ -621,7 +621,8 @@ surface findings Codex misses today?
 - [x] scripts/rubric_eval.py reads each run's saved `<agent>-*/prompt.txt` (any reviewer, not only Copilot session
       logs), `--select guards` picks code reviews whose diff adds 5+ guard-like lines, `--reps N` runs each
       rubric N times, and the report queues every major+ finding the recorded review didn't raise for labeling
-- [x] Replayed 12 Codex cases (~8 distinct turns; 11 on the review-time snapshot, 1 on HEAD), old and new rubric,
+- [x] Replayed 12 Codex cases (~8 distinct turns; 11 on a kept `tagteam-review` commit holding 95%+ of the diff's added
+      lines, 1 on HEAD), old and new rubric,
       2 reps each: 48 runs, 0 failures
 - [x] Result: not adopted; rubrics.toml unchanged. Like-for-like, major+ findings absent from one other run:
       old-2 vs old-1 = 8 (noise floor), new-1 vs old-1 = 12, new-2 vs old-2 = 13 (same-file-and-similar-claim

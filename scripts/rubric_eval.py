@@ -139,6 +139,8 @@ def _run_variant(case_dir, case, variant, rubric, cwd, opts):
     t0 = time.time()
     stdout, stderr, rc, timed_out = runner._spawn(argv, stdin, cwd, DEADLINE)
     result = None if timed_out else rv.parse(stdout, out_file)
+    if result:
+        core._unsandbox(result, cwd)      # repo-relative paths, as the recorded findings have, so matching compares files
     json.dump({"result": result, "rc": rc, "timed_out": timed_out, "duration": round(time.time() - t0, 1),
                "stdout_tail": (stdout or "")[-4000:], "stderr_tail": (stderr or "")[-2000:]},
               open(vdir / "result.json", "w"), indent=1)
@@ -280,8 +282,7 @@ def report(out):
                      ("added, labeled noise", lambda s: s["added_noise"])]:
         head.append(f"| {name} | " + " | ".join(str(fn(stats[v])) for v in names) + " |")
     (out / "report.md").write_text("\n".join(lines[:2] + [f"{len(cases)} cases", ""] + head + [""] + lines[2:]))
-    if not (out / "labels.md").exists():
-        (out / "labels.md").write_text("\n".join(label_lines) + "\n")
+    (out / "labels.md").write_text("\n".join(label_lines) + "\n")     # rebuilt each time; labels so far carry over
     print("\n".join(head))
     print(f"\n{out / 'report.md'}" + ("" if labels else f"\nunlabeled: fill in {out / 'labels.md'}, then report again"))
 
