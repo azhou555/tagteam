@@ -8,11 +8,12 @@
 whose recorded review raised major+ findings; `--select guards` picks code reviews whose diff adds guard-like lines
 (try/except, None checks, fallbacks, retries). Each case is re-run in a worktree of the review-time snapshot when
 git still has it, else of HEAD; every variant gets the same tree. `run` spends 2 x reps reviews per case and is
-resumable; use a fresh OUT per experiment, since resuming trusts whatever results OUT already holds. Only reads ~/.tagteam; never writes tagteam's state.
+resumable: OUT/manifest.json pins the variants, cases and rubric text, and a resume that changes them stops. Only reads ~/.tagteam; never writes tagteam's state.
 """
 import argparse
 import concurrent.futures as cf
 import difflib
+import hashlib
 import json
 import os
 import pathlib
@@ -142,9 +143,9 @@ def _run_variant(case_dir, case, variant, rubric, cwd, opts):
     result = None if timed_out else rv.parse(stdout, out_file)
     if result:
         core._unsandbox(result, cwd)      # repo-relative paths, as the recorded findings have, so matching compares files
-    json.dump({"result": result, "rc": rc, "timed_out": timed_out, "duration": round(time.time() - t0, 1),
-               "stdout_tail": (stdout or "")[-4000:], "stderr_tail": (stderr or "")[-2000:]},
-              open(vdir / "result.json", "w"), indent=1)
+    state.write_json(vdir / "result.json", {"result": result, "rc": rc, "timed_out": timed_out,
+                                            "duration": round(time.time() - t0, 1),
+                                            "stdout_tail": (stdout or "")[-4000:], "stderr_tail": (stderr or "")[-2000:]})
     print(f"{case['run_id']} {variant}: {'ok' if result else 'FAILED'} in {time.time() - t0:.0f}s", flush=True)
 
 
@@ -160,7 +161,7 @@ def _run_case(out, case, rubrics, opts):
     else:
         commit = _snapshot_commit(case)
         tree = changes.git(case["repo"], "rev-parse", f"{commit or 'HEAD'}^{{tree}}").strip()
-        pinned.write_text(json.dumps({"snapshot": bool(commit), "tree": tree}))
+        state.write_json(pinned, {"snapshot": bool(commit), "tree": tree})
     with sandbox.checkout(case["repo"], tree) as cwd:
         if cwd == os.getcwd() or cwd == case["repo"]:
             raise RuntimeError(f"no sandbox for {case['run_id']}; refusing to review in place")
@@ -172,10 +173,21 @@ def _variants(reps):
     return [f"{v}-{i}" if reps > 1 else v for v in ("old", "new") for i in range(1, reps + 1)]
 
 
+def _pin(out, manifest):
+    """The experiment's inputs, fixed by its first run: a resume with other variants, cases, or rubric text would mix
+    results from two experiments under one name, so it stops instead."""
+    p = out / "manifest.json"
+    if p.exists() and json.loads(p.read_text()) != manifest:
+        sys.exit(f"{p} was written with other variants, cases, or rubrics; use a fresh OUT for a new experiment")
+    state.write_json(p, manifest)
+
+
 def run(out, old, jobs, reps):
     cases = [json.loads(l) for l in open(out / "cases.jsonl")]
     by_name = {"old": _rubric(old), "new": _rubric("WORKING")}
     rubrics = {v: by_name[v.split("-")[0]] for v in _variants(reps)}
+    _pin(out, {"variants": list(rubrics), "cases": [c["run_id"] for c in cases],
+               "rubrics": {k: hashlib.sha256(json.dumps(r, sort_keys=True).encode()).hexdigest() for k, r in by_name.items()}})
     opts = {a: config.load()["reviewers"].get(a, {}) for a in {c["agent"] for c in cases}}
     with cf.ThreadPoolExecutor(jobs) as ex:
         for f in cf.as_completed([ex.submit(_run_case, out, c, rubrics, opts) for c in cases]):
@@ -220,7 +232,7 @@ def report(out):
     cfg = config.load()
     cases = [json.loads(l) for l in open(out / "cases.jsonl")]
     labels = _labels(out)
-    ran = sorted({p.parent.name for p in out.glob("*/*/result.json")}, key=lambda v: (v.split("-")[0] != "old", v))
+    ran = json.loads((out / "manifest.json").read_text())["variants"]
     names = ["recorded"] + ran
     stats = {v: {"blocks": 0, "sev": {k: 0 for k in RANK}, "conf": [], "failed": 0, "real": 0, "noise": 0,
                  "added": 0, "upstream": 0, "added_real": 0, "added_noise": 0} for v in names}
