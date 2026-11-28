@@ -438,6 +438,7 @@ class Hardening(unittest.TestCase):
         old, fresh = (os.path.join(tempfile.mkdtemp(), f"tagteam-review-{n}") for n in ("old", "fresh"))
         for d in (old, fresh):
             sh(repo, "git", "worktree", "add", "--detach", d)
+            sandbox._mark(d)                                     # as tagteam's own _worktree does
         os.utime(old, (time.time() - 3 * 3600,) * 2)
         with sandbox.checkout(repo, changes.snapshot(repo)):
             pass
@@ -450,6 +451,7 @@ class Hardening(unittest.TestCase):
         repo = make_repo()
         stale = os.path.join(tempfile.mkdtemp(), "tagteam-review-dead")
         sh(repo, "git", "worktree", "add", "--detach", stale)
+        sandbox._mark(stale)
         other = os.path.join(tempfile.mkdtemp(), "someone-elses")
         sh(repo, "git", "worktree", "add", "--detach", other)
         shutil.rmtree(stale)
@@ -458,6 +460,34 @@ class Hardening(unittest.TestCase):
             self.assertEqual(len(worktrees(repo)), 3)            # main + other tool's entry + ours; stale gone
         self.assertEqual(len(worktrees(repo)), 2)
         self.assertTrue(any("someone-elses" in w for w in worktrees(repo)))
+
+    def test_unmarked_worktree_named_like_ours_survives_cleanup(self):
+        repo = make_repo()
+        mine = os.path.join(tempfile.gettempdir(), f"tagteam-review-user-{os.getpid()}")
+        sh(repo, "git", "worktree", "add", "--detach", mine)
+        self.addCleanup(shutil.rmtree, mine, True)
+        pathlib.Path(mine, "wip.txt").write_text("uncommitted\n")
+        os.utime(mine, (time.time() - 3 * 3600,) * 2)
+        with sandbox.checkout(repo, changes.snapshot(repo)):
+            pass
+        self.assertEqual(pathlib.Path(mine, "wip.txt").read_text(), "uncommitted\n")
+        self.assertTrue(any(mine in w for w in worktrees(repo)))
+
+    def test_main_checkout_named_like_ours_survives_cleanup(self):
+        base = make_repo()
+        repo = os.path.join(tempfile.mkdtemp(), "tagteam-review-mine")
+        os.rename(base, repo)
+        pathlib.Path(repo, "dirty.txt").write_text("uncommitted\n")
+        os.utime(repo, (time.time() - 3 * 3600,) * 2)
+        sandbox._clear_stale(repo, 7200)
+        self.assertTrue(os.path.isdir(os.path.join(repo, ".git")))
+        self.assertTrue(os.path.exists(os.path.join(repo, "dirty.txt")))
+
+    def test_review_worktrees_are_marked_and_removed(self):
+        repo = make_repo()
+        with sandbox.checkout(repo, changes.snapshot(repo)) as path:
+            self.assertIn(os.path.realpath(path), sandbox._owned(repo))
+        self.assertEqual(len(worktrees(repo)), 1)
 
     def test_temp_dir_inside_repo_falls_back_to_cwd(self):
         repo = make_repo()

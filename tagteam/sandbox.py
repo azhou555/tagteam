@@ -2,6 +2,7 @@
 import concurrent.futures as cf
 import contextlib
 import json
+import glob
 import hashlib
 import os
 import shutil
@@ -11,6 +12,7 @@ import time
 from . import changes, state
 
 PREFIX = "tagteam-review-"
+MARK = "tagteam-owned"      # in a worktree's admin dir: tagteam made it, so cleanup may delete it
 # Copilot runs a trusted repo's own hooks (.claude/settings.json, .github/hooks) and MCP servers, even in -p and in a
 # worktree of it.
 COPILOT_SETTINGS = ".github/copilot/settings.local.json"
@@ -33,10 +35,32 @@ def _remove(repo, path):
     shutil.rmtree(path, ignore_errors=True)
 
 
+def _mark(path):
+    """Record in the worktree's own admin dir (.git/worktrees/<id>) that tagteam made it."""
+    admin = changes.git(path, "rev-parse", "--absolute-git-dir").strip()
+    with open(os.path.join(admin, MARK), "w"):
+        pass
+
+
+def _owned(repo):
+    """Real paths of the worktrees tagteam marked. A name or a location is no proof: a user's own checkout can be
+    called tagteam-review-*, and the main worktree has no admin dir under worktrees/, so it is never here."""
+    common = os.path.join(repo, changes.git(repo, "rev-parse", "--git-common-dir").strip())
+    out = set()
+    for admin in glob.glob(os.path.join(common, "worktrees", "*")):
+        try:
+            if os.path.exists(os.path.join(admin, MARK)):
+                with open(os.path.join(admin, "gitdir")) as f:
+                    out.add(os.path.realpath(os.path.dirname(f.read().strip())))
+        except OSError:
+            continue
+    return out
+
+
 def _clear_stale(repo, stale_s):
-    """Drop this tool's own tagteam-review-* leftovers (a killed review): missing, or idle past `stale_s`,
+    """Drop this tool's own leftovers (a killed review): worktrees tagteam marked, missing or idle past `stale_s`,
     which must exceed any live review's deadline."""
-    cur = None
+    owned, cur = _owned(repo), None
     for line in changes.git(repo, "worktree", "list", "--porcelain").splitlines() + [""]:
         if line.startswith("worktree "):
             cur = {"path": line[9:], "prunable": False}
@@ -44,7 +68,7 @@ def _clear_stale(repo, stale_s):
             cur["prunable"] = True
         elif not line and cur:
             p = cur["path"]
-            if os.path.basename(p).startswith(PREFIX):
+            if os.path.realpath(p) in owned:
                 try:
                     old = time.time() - os.path.getmtime(p) > stale_s
                 except OSError:
@@ -63,6 +87,7 @@ def _worktree(repo, commit):
         raise OSError(f"temp dir {path} is inside the repo")
     try:
         changes.git(repo, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--no-checkout", "--detach", path, commit)
+        _mark(path)
     except (RuntimeError, OSError):
         shutil.rmtree(path, ignore_errors=True)
         raise
