@@ -176,13 +176,13 @@ def _variants(reps):
 
 
 def _cases(out):
-    """The experiment's cases, checked against the digest its manifest pinned (if one is pinned yet)."""
+    """(cases, digest of the bytes they were parsed from), checked against the digest its manifest pinned (if one is pinned yet)."""
     raw = (out / "cases.jsonl").read_bytes()
     m = out / "manifest.json"
     pinned = json.loads(m.read_text()).get("cases") if m.exists() else None
     if pinned and pinned != hashlib.sha256(raw).hexdigest():
         sys.exit(f"{out / 'cases.jsonl'} changed since the experiment was pinned")
-    return [json.loads(l) for l in raw.decode().splitlines()]
+    return [json.loads(l) for l in raw.decode().splitlines()], hashlib.sha256(raw).hexdigest()
 
 
 def _pin(out, manifest):
@@ -190,17 +190,17 @@ def _pin(out, manifest):
     results from two experiments under one name, so it stops instead."""
     p = out / "manifest.json"
     if p.exists() and json.loads(p.read_text()) != manifest:
-        sys.exit(f"{p} was written with other variants, cases, or rubrics; use a fresh OUT for a new experiment")
+        sys.exit(f"{p} was written with other variants, cases, reviewer options, or rubrics; use a fresh OUT for a new experiment")
     state.write_json(p, manifest)
 
 
 def run(out, old, jobs, reps):
-    cases = _cases(out)
+    cases, digest = _cases(out)
     by_name = {"old": _rubric(old), "new": _rubric("WORKING")}
     rubrics = {v: by_name[v.split("-")[0]] for v in _variants(reps)}
-    _pin(out, {"variants": list(rubrics), "cases": hashlib.sha256((out / "cases.jsonl").read_bytes()).hexdigest(),
+    opts = {a: config.load()["reviewers"].get(a, {}) for a in sorted({c["agent"] for c in cases})}
+    _pin(out, {"variants": list(rubrics), "cases": digest, "reviewers": opts,      # reviewer model and options too
                "rubrics": {k: hashlib.sha256(json.dumps(r, sort_keys=True).encode()).hexdigest() for k, r in by_name.items()}})
-    opts = {a: config.load()["reviewers"].get(a, {}) for a in {c["agent"] for c in cases}}
     with cf.ThreadPoolExecutor(jobs) as ex:
         for f in cf.as_completed([ex.submit(_run_case, out, c, rubrics, opts) for c in cases]):
             if f.exception():
@@ -242,7 +242,7 @@ def _row(f):
 
 def report(out):
     cfg = config.load()
-    cases = _cases(out)
+    cases, _ = _cases(out)
     labels = _labels(out)
     ran = json.loads((out / "manifest.json").read_text())["variants"]
     names = ["recorded"] + ran

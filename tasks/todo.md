@@ -642,8 +642,10 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
       whose basename starts with `tagteam-review-` and whose root dir mtime is 2h+ old, then `shutil.rmtree`s
       it, the main worktree included. Reproduced in a scratch repo: a repo named `tagteam-review-mine` (its
       `.git` and an uncommitted file) and its linked worktree `tagteam-review-feature` (uncommitted `wip.txt`)
-      were both deleted. Fix: own only paths directly under the realpath of `tempfile.gettempdir()` (where
-      `_worktree` makes them), and never the first `worktree list` entry. Runs at every review and heal tick.
+      were both deleted. Fix: delete only on positive evidence tagteam made it, e.g. a marker file `_worktree`
+      writes into its admin dir (`.git/worktrees/<name>/tagteam`) or a recorded path, never on name, location or age
+      alone, and never the first `worktree list` entry. Regression test: an unmarked `tagteam-review-*` worktree,
+      even under the temp dir, survives cleanup. Runs at every review and heal tick.
 - [ ] Canary re-enables a reviewer the real repo was never checked for: `sandbox.Watch` logs and swallows git
       errors, `after()` returns empty, `doctor.probe` reads that as clean (sandbox.py:230-250, doctor.py:112-125)
 - [ ] Canary write is lost when the user also edits the repo: `REPO_CHANGED` returns before `sandbox.written`,
