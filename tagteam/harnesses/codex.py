@@ -106,9 +106,16 @@ def argv(prompt, options, workdir, deadline, cwd):
     model = options.get("model")
     out = os.path.join(workdir, "out.json")
     # approval_policy=never matters: with the user's auto_review approver, read-only alone let apply_patch through.
-    cmd = ["codex", "exec", "-s", "read-only", "-c", 'approval_policy="never"', "--skip-git-repo-check",
+    cmd = ["codex", "exec", "-s", "read-only", "-c", 'approval_policy="never"', "--skip-git-repo-check", "--json",
            "--output-schema", str(base.schema_path()), "-o", out]
     return cmd + (["-m", model] if model else []) + ["-"], prompt, out
+
+
+def reads(stdout, cwd):
+    """Codex reads files only through shell commands: the files each finished command named."""
+    cmds = [e["item"].get("command") or "" for e in base.events(stdout) if e.get("type") == "item.completed"
+            and isinstance(e.get("item"), dict) and e["item"].get("type") == "command_execution"]
+    return {"calls": len(cmds), "paths": [p for c in cmds for p in base.shell_paths(c, cwd)]}
 
 
 AUTHOR = base.Author(
@@ -119,4 +126,4 @@ AUTHOR = base.Author(
     can_block_at_stop=True, can_notice=True, has_plan_gate=False,
     can_add_context=True)       # codex-rs hooks output_parser.rs: parse_user_prompt_submit reads additionalContext
 REVIEWER = base.Reviewer(argv=argv, parse=lambda stdout, out_file: base.parse_wrapped(stdout, out_file),
-                         usage=base.no_usage)
+                         usage=base.no_usage, reads=reads)

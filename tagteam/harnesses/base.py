@@ -3,6 +3,7 @@ import dataclasses
 import json
 import os
 import re
+import shlex
 import shutil
 import time
 from typing import Callable
@@ -32,6 +33,34 @@ class Reviewer:
     parse: Callable            # (stdout, out_file) -> normalized result | None
     usage: Callable            # (stdout, workdir) -> subset of {input_tokens, output_tokens, cost_usd, premium_requests}
     reads_repo: bool = True
+    reads: Callable = None     # (stdout, cwd) -> {"calls": tool calls, "paths": [files they named]}; None: not logged
+
+
+def events(stdout):
+    """The JSON objects of an event stream, one per line; other lines are skipped."""
+    for line in (stdout or "").splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict):
+            yield e
+
+
+SHELLS = {"sh", "bash", "zsh"}
+
+
+def shell_paths(command, cwd):
+    """Existing files a shell command names, as absolute paths: each word that is a file under `cwd` or absolute.
+    A `zsh -lc '<script>'` wrapper (how Codex runs commands) is unwrapped first."""
+    try:
+        words = shlex.split(command)
+        if len(words) == 3 and os.path.basename(words[0]) in SHELLS and words[1] in ("-c", "-lc"):
+            words = shlex.split(words[2])
+    except ValueError:
+        return []
+    paths = (os.path.normpath(os.path.join(cwd, w)) for w in words if not w.startswith("-"))
+    return [p for p in paths if os.path.isfile(p)]
 
 
 def no_usage(stdout, workdir):

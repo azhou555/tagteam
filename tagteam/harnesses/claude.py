@@ -1,4 +1,5 @@
 """Claude Code: Claude-format hooks in ~/.claude/settings.json; `claude -p` as reviewer."""
+import json
 import os
 import pathlib
 import re
@@ -139,10 +140,25 @@ def logged_in():
 
 def argv(prompt, options, workdir, deadline, cwd):
     model = options.get("model")
-    out = ["claude", "-p", "--output-format", "json", "--json-schema", base.schema_path().read_text(),
+    out = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--json-schema", base.schema_path().read_text(),
            "--permission-mode", "plan", "--disallowedTools", "Write", "Edit", "NotebookEdit",
            "--setting-sources", "user"]           # not the reviewed repo's settings, which can carry hooks
     return out + (["--model", model] if model else []), prompt, None
+
+
+def _result(stdout):
+    """The `result` event that ends a stream-json run: the same envelope `--output-format json` prints alone."""
+    return next((json.dumps(e) for e in reversed(list(base.events(stdout))) if e.get("type") == "result"), stdout)
+
+
+def reads(stdout, cwd):
+    """The files each tool call named: Read/Grep paths, and the files a Bash command names."""
+    calls = [c for e in base.events(stdout) if e.get("type") == "assistant"
+             for c in (e.get("message") or {}).get("content") or []
+             if isinstance(c, dict) and c.get("type") == "tool_use" and c.get("name") != "StructuredOutput"]
+    paths = [p for c in calls for p in (base.shell_paths(c["input"].get("command") or "", cwd) if c.get("name") == "Bash"
+                                        else extract_paths(c.get("input"), cwd)) if os.path.isfile(p)]
+    return {"calls": len(calls), "paths": paths}
 
 
 AUTHOR = base.Author(
@@ -151,5 +167,5 @@ AUTHOR = base.Author(
     install=install, uninstall=uninstall, can_block_at_stop=True, can_notice=True, has_plan_gate=True,
     has_status_line=True,
     can_add_context=True)
-REVIEWER = base.Reviewer(argv=argv, parse=lambda stdout, out_file: base.parse_wrapped(stdout, out_file, wrapped=True),
-                         usage=lambda stdout, workdir: base.envelope_usage(stdout, "total_cost_usd"))
+REVIEWER = base.Reviewer(argv=argv, parse=lambda stdout, out_file: base.parse_wrapped(_result(stdout), out_file, wrapped=True),
+                         usage=lambda stdout, workdir: base.envelope_usage(_result(stdout), "total_cost_usd"), reads=reads)
