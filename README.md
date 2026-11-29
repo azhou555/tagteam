@@ -4,10 +4,7 @@ When a coding agent finishes a turn that changed code, a design doc, or a plan, 
 reviews the change, read-only. For a large change, a plan or a design, the author waits for the review and
 is told to fix any real problem before the turn ends. A small code change is reviewed in the background
 instead, and its findings come back as suggestions. Works with Claude Code, Codex, Copilot CLI, Antigravity (`agy`), and OpenCode. Hooks fail open: if
-tagteam breaks, your agent is never blocked. If there are any big ones I missed, please let me know.
-I also mainly tested this on Claude Code and Codex which are the ones that I typically use. If
-visuals are weird or hooks aren't working for the others also please let me know. I would recommend
-monitoring the review sessions, especially if they are consistently blocking for long periods of time.
+tagteam breaks, your agent is never blocked.
 
 Everything stays on your machine. tagteam calls the agent apps you already have installed and logged in;
 it makes no calls to model providers of its own and sends nothing anywhere else.
@@ -413,6 +410,12 @@ uv tool uninstall tagteam
 
 `~/.tagteam` (config, run history, logs) is left in place; delete it if you want it gone. Your agents'
 own settings are otherwise untouched, and the backups `install` made are still next to them.
+
+## Feedback
+
+Claude Code and Codex get the most testing, since they're the agents I use day to day. If hooks don't
+fire, the display looks wrong on another agent, or a supported agent is missing, please open an issue.
+Keep an eye on review sessions at first, especially if a blocking review runs for a long time.
 
 ## Development
 
