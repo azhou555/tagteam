@@ -9,7 +9,7 @@ from tests.helpers import (ALL_AGENTS, CFG, FULL, HookRig, art, clear_user_confi
 from tagteam import core, harnesses, health, live, quota, router, runner  # noqa: E402
 
 NOTICE_NONE = "[tagteam] ⚠ Not reviewed: no reviewers configured; run tagteam install"
-NOTICE_UNAVAILABLE = "[tagteam] ⚠ Not reviewed: no listed reviewer is available"
+NOTICE_UNAVAILABLE = "[tagteam] ⚠ Not reviewed: no eligible reviewer"
 
 
 def cfg_with(use, mode="ordered", **per_change):
@@ -91,8 +91,9 @@ class Routing(unittest.TestCase):
     def test_only_author_or_missing_listed(self):
         for use in (["claude"], ["kiro"], ["claude", "kiro"]):
             for mode in ("ordered", "quota"):
+                why = {"claude": "claude is the author", "kiro": "kiro not installed"}
                 self.assertEqual(router.route("claude", {"code": [art("a.py")]}, cfg_with(use, mode), FULL, {}),
-                                 ({}, "no listed reviewer is available"), (use, mode))
+                                 ({}, f"no eligible reviewer ({', '.join(why[a] for a in use)})"), (use, mode))
 
     def test_no_list_is_no_reviewers_configured(self):
         for mode in ("ordered", "quota"):
@@ -127,7 +128,7 @@ class Routing(unittest.TestCase):
     def test_undetected_listed_agent_is_unavailable(self):
         with mock.patch.object(harnesses, "detected", return_value=["claude"]):
             self.assertEqual(router.route("claude", {"code": [art("a.py")]}, cfg_with(["codex"]), FULL, {}),
-                             ({}, "no listed reviewer is available"))
+                             ({}, "no eligible reviewer (codex not installed)"))
 
 
 
@@ -219,10 +220,10 @@ class Consent(HookRig, unittest.TestCase):
 
     def test_listed_but_unavailable_notice(self):
         write_user_config(use_toml(["claude"]))                    # only the author
-        self.assert_no_spawn_notice(self.stop_with_change(), NOTICE_UNAVAILABLE)
+        self.assert_no_spawn_notice(self.stop_with_change(), NOTICE_UNAVAILABLE + " (claude is the author)")
         self.calls.clear()
         write_user_config(use_toml(["kiro"]))                      # not an installed agent
-        self.assert_no_spawn_notice(self.stop_with_change(), NOTICE_UNAVAILABLE)
+        self.assert_no_spawn_notice(self.stop_with_change(), NOTICE_UNAVAILABLE + " (kiro not installed)")
 
     def test_broken_router_output_cannot_spawn_unlisted(self):
         write_user_config(use_toml(["copilot"]))

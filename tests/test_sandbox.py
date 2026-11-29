@@ -283,7 +283,7 @@ class EndToEnd(HookRig, unittest.TestCase):
         with mock.patch.object(runner, "run_all", self.fake_run_all({})):
             self.run_hook("claude", "x", self.claude("Stop", stop_hook_active=False))
         self.assertEqual(self.calls, [])
-        self.assertIn("no listed reviewer is available", state.read_jsonl(state.path("runs.jsonl"))[-1]["reason"])
+        self.assertIn("no eligible reviewer", state.read_jsonl(state.path("runs.jsonl"))[-1]["reason"])
 
     def stop_two(self, bad_script, result=APPROVE):
         """copilot runs bad_script, codex is clean; both reviewers are in the round and return `result`."""

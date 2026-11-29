@@ -177,7 +177,7 @@ Each step ends in a check, and the first one makes the others small:
    Stop re-reviews the uncovered slot; one eligible reviewer for a two-slot tier leaves `code/tests` uncovered;
    a code-only verdict leaves open a design finding from a mixed-assignment review; a large partial review
    followed by a smaller diff on the same paths still reruns the outstanding tests slot.
-1. Record reviewer outcomes, routing exclusions and per-kind coverage on the run (`core._review`, `router.route`); then
+1. [x] Record reviewer outcomes, routing exclusions and per-kind coverage on the run (`core._review`, `router.route`); then
    `health.problems(run)` with tests over recorded states, including the 47 partial-failure runs.
 2. Glyph table in `live.KINDS` split by axis; status line and completion notice render from (1), with the
    Claude Code footprint above (silent pass, no background line, short status line).

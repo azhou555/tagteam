@@ -16,6 +16,12 @@ os.environ.pop("TAGTEAM_NO_MACOS_EXTRAS", None)       # clean-install runs set i
 sys.path.insert(0, str(ROOT))
 
 from tagteam import config, core, heal, state  # noqa: E402,F401
+from tagteam.harnesses import agy, claude, codex, copilot, opencode  # noqa: E402
+
+AGENT_HOMES = pathlib.Path(TMP_HOME) / "agent-homes"   # no test reads or writes an agent's real hook files
+for _m in (agy, claude, codex, copilot, opencode):
+    _m.PATH = AGENT_HOMES / _m.__name__.rsplit(".", 1)[1] / _m.PATH.name
+codex.CONFIG = AGENT_HOMES / "codex" / "config.toml"
 
 REAL_DETACH = core._detach
 

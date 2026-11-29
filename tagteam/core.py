@@ -248,7 +248,7 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
         if seen["action"] == "block":                # no reviewer spawned, but the status must show this round
             final = confirm                          # the last word can't block: record what is still open
             run = _run_record(ev, cfg, s, run_tag, round_no, confirm, action="allow" if final else "block", mode=mode,
-                              blocking=len(verdict.gated(seen["blocking"])),
+                              assignments=[], blocking=len(verdict.gated(seen["blocking"])),
                               suggestions=len(verdict.gated(seen["blocking"], "advise")))
             live.record_run(run)
             if final:
@@ -267,7 +267,7 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
     if stray:                                        # last line of defence: only the user's list ever sees code
         state.log("router planned unlisted reviewers; dropped", reviewers=stray)
         plan = {r: ts for r, ts in plan.items() if r in listed}
-        reason = reason or (None if plan else "no listed reviewer is available")
+        reason = reason or (None if plan else "no eligible reviewer")
     run = _run_record(ev, cfg, s, run_tag, round_no, confirm, ts=now, mode=mode)
     run_id = run["run_id"]
     refused = plan and limits.reserve(run_id, f"{ev.agent}:{ev.session_id}", now, cfg)
@@ -275,8 +275,10 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
         plan, reason = {}, refused
     run["reviewers"] = list(plan)
     assigned = {(t["kind"], t["lens"]): r for r, ts in plan.items() for t in ts}
+    gap = reason or (router.unfilled(ev.agent, cfg, hm) if len(assigned) < len(router.expected(groups, rv, held))
+                     else None)
     run["assignments"] = [{"kind": k, "lens": lens, "reviewer": assigned.get((k, lens))} | (
-        {} if (k, lens) in assigned else {"outcome": "excluded", "reason": reason or "no eligible reviewer"})
+        {} if (k, lens) in assigned else {"outcome": "excluded", "reason": gap})
         for k, lens in router.expected(groups, rv, held)]
     run_dir = state.path("runs", run_id, "x").parent
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -745,7 +747,8 @@ def background(path, alarm=False):
 def _owed(ev, cfg, s, sf):
     """A background review left a blocker: this Stop blocks with it as round 1, whatever the turn changed."""
     issues = s.get("prior") or []
-    run = _run_record(ev, cfg, s, "turn", 1, False, action="block", prior=0, blocking=len(verdict.gated(issues)),
+    run = _run_record(ev, cfg, s, "turn", 1, False, action="block", prior=0, assignments=[],
+                      blocking=len(verdict.gated(issues)),
                       suggestions=len(verdict.gated(issues, "advise")))
     live.record_run(run)
     _write_back(sf, s.get("turn_id"), lambda cur: cur.update(round=1, owed=None))

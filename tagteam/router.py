@@ -41,6 +41,26 @@ def candidates(author, cfg):
     return [a for a in dict.fromkeys(cfg["reviewers"].get("use") or []) if a != author and a in have and a not in off]
 
 
+def exclusions(author, cfg, headroom):
+    """{listed agent: why routing can't use it}, in list order; usable agents are left out."""
+    have, off = harnesses.detected(), limits.disabled()
+    pool = eligible(author, cfg, headroom) if cfg["routing"]["mode"] == "quota" else None
+    out = {}
+    for a in dict.fromkeys(cfg["reviewers"].get("use") or []):
+        why = ("is the author" if a == author else "not installed" if a not in have else
+               "disabled" if off is None or a in off else "paused" if quota.cooling(a) else
+               "quota reserve" if pool is not None and a not in pool else None)
+        if why:
+            out[a] = why
+    return out
+
+
+def unfilled(author, cfg, headroom):
+    """Why a slot got no reviewer: `no eligible reviewer`, naming what kept each listed agent out."""
+    why = ", ".join(f"{a} {w}" for a, w in exclusions(author, cfg, headroom).items())
+    return "no eligible reviewer" + (f" ({why})" if why else "")
+
+
 def fallback(author, cfg, taken, headroom):
     """The reviewer to take over a fast-failed one's work: the first listed candidate (in quota mode, the first
     `eligible` one, so primary_use and reserve floors hold) not in `taken` and not cooling, healthy before demoted;
@@ -74,7 +94,7 @@ def route(author, groups, cfg, headroom, load, held=()):
     if not cfg["reviewers"].get("use"):
         return {}, "no reviewers configured"
     plan = (_quota if cfg["routing"]["mode"] == "quota" else _ordered)(author, groups, cfg, headroom, load, held)
-    return plan, None if plan else "no listed reviewer is available"
+    return plan, None if plan else unfilled(author, cfg, headroom)
 
 
 def _assign(groups, cfg, pick, held):
