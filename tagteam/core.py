@@ -680,8 +680,13 @@ def _turn_end(ev, cfg, lock, fd):
     if run_dir is None and action == "allow" and not open_issues:   # no round spent: diff already passed, or a state-error notice
         return {"action": action, "message": msg} if msg else None
 
-    if open_issues is None:                          # no verdict: what was open stays open
-        open_issues = s.get("prior") or []
+    if open_issues is None:                          # no verdict: what was open stays open, and a blocker
+        open_issues = s.get("prior") or []           # nobody re-checked still blocks the fix round
+        m = cfg["limits"]["max_rounds_per_turn"]
+        if verdict.gated(open_issues) and not confirm and round_no <= m:
+            action = "block"
+            msg = verdict.message({r: None for f in open_issues for r in f.get("reviewers") or []}, open_issues, [],
+                                  round_no, m, []) + ("\n\n" + msg if msg else "")
     elif confirm:                                    # the last word on the blocking cycle: what's left stays a suggestion
         open_issues = verdict.demote(open_issues)
 

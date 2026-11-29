@@ -495,6 +495,18 @@ class Coverage(HookRig, unittest.TestCase):
         pathlib.Path(self.repo, "feature.py").write_text("b = 1\n" * 200)     # large: blocking
         self.assertNotIn("decision", self.stop({"copilot": self.suggestion()}))
 
+    def test_a_fix_round_nobody_could_review_keeps_blocking(self):
+        self.rig(use_toml(["copilot", "agy"]))
+        self.start()
+        pathlib.Path(self.repo, "a.py").write_text("a = 1\n" * 200)
+        bug = {"verdict": "changes_requested", "summary": "",
+               "findings": [finding("blocker", file="a.py", line=3, claim="a() drops the last row")]}
+        self.assertEqual(self.stop({"copilot": bug})["decision"], "block")
+        pathlib.Path(self.repo, "a.py").write_text("a = 2\n" * 200)
+        out = self.stop(timeout=("copilot", "agy"))          # round 2: every reviewer times out
+        self.assertEqual(out.get("decision"), "block")
+        self.assertIn("a() drops the last row", out["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()
