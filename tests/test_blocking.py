@@ -13,7 +13,7 @@ import unittest
 import warnings
 from unittest import mock
 
-from tests.helpers import CFG, REAL_DETACH, ROOT, HookRig, finding, sh, state, use_toml, write_user_config
+from tests.helpers import CFG, REAL_DETACH, ROOT, HookRig, finding, sh, state, use_toml, write_user_config, shown
 
 from tagteam import adapters, cli, core, limits, live, quota, runner, sandbox, verdict
 
@@ -79,7 +79,7 @@ class Flow(HookRig, unittest.TestCase):
         pathlib.Path(self.repo, name).write_text("a = 1\n" * n)
 
     def seg(self):
-        return live.segment("claude", "sess1")
+        return shown()
 
     def hold_lock(self, secs):
         """Another review of this session, running for `secs`."""
@@ -97,7 +97,7 @@ class Flow(HookRig, unittest.TestCase):
         self.write("feature.py")
         t0 = time.monotonic()
         self.hold_lock(0.6)
-        self.assertEqual(self.stop()["systemMessage"].split(" · ")[0], "[tagteam] ✓ Review passed: no issues found")
+        self.assertEqual(self.stop(), {})                    # a pass is silent in Claude Code
         self.assertGreaterEqual(time.monotonic() - t0, 0.6)
         self.assertEqual(len(self.calls), 1)
 
@@ -107,8 +107,8 @@ class Flow(HookRig, unittest.TestCase):
         write_user_config("review.deadline_s = 1\n" + use_toml(["copilot"]))
         self.hold_lock(3)
         out = self.stop()
-        self.assertEqual((out["systemMessage"], self.calls), ("[tagteam] ⚠ Not reviewed: earlier review still running", []))
-        self.assertIn("⚠ Not reviewed: earlier review still running", self.seg())
+        self.assertEqual((out["systemMessage"], self.calls), ("[tagteam] ■ not reviewed: earlier review still running", []))
+        self.assertIn("■ Not reviewed: earlier review still running", self.seg())
         time.sleep(2.2)
         write_user_config(use_toml(["copilot"]))
         self.start()
@@ -159,14 +159,14 @@ class Background(HookRig, unittest.TestCase):
         return [(f["claim"], f["severity"], f["gate"]) for f in self.session()["prior"]]
 
     def seg(self):
-        return live.segment("claude", "sess1")
+        return shown()
 
     def test_a_small_change_ends_the_turn_at_once_and_its_findings_become_suggestions(self):
         self.start()
-        self.assertEqual(self.stop(BUG), {"systemMessage": core.BACKGROUND})
-        self.assertEqual(core.BACKGROUND, "[tagteam] ⟳ Reviewing in the background; results appear in the status line")
+        self.assertEqual(self.stop(BUG), {})
         self.assertEqual(self.open_issues(), [("the loop skips the last item", "major", "advise")])
-        self.assertIn("tagteam ● Suggestions: 1 issue, not blocking · just now", self.seg())
+        self.assertIn("● Suggestions: 1 issue, not blocking", self.seg())
+        self.assertEqual(live.segment("claude", "sess1"), "tagteam ● 1")
         run = state.read_jsonl(state.path("runs.jsonl"))[-1]
         self.assertEqual((run["mode"], run["action"], run["blocking"], run["suggestions"]), ("advise", "allow", 0, 1))
         self.assertEqual((self.session()["round"], self.session()["owed"]), (0, None))   # no round spent
@@ -176,13 +176,13 @@ class Background(HookRig, unittest.TestCase):
         self.assertEqual(self.stop(agent="codex"), {"systemMessage": core.BACKGROUND_NEXT})
         shown = self.start(agent="codex")
         self.assertEqual(list(shown), ["systemMessage"])
-        self.assertTrue(shown["systemMessage"].startswith("[tagteam] ✓ Review passed: no issues found · copilot reviewed"))
+        self.assertEqual(shown["systemMessage"], "[tagteam] ✓ passed")
         self.assertEqual(self.start(agent="codex"), {})                      # once
         self.start(agent="codex")
         self.stop(BUG, agent="codex")
         shown = self.start(agent="codex")                                     # suggestions: the model and the user
         self.assertIn("Open suggestions from an earlier cross-review", shown["hookSpecificOutput"]["additionalContext"])
-        self.assertIn("● Suggestions: 1 issue, not blocking", shown["systemMessage"])
+        self.assertEqual(shown["systemMessage"], "[tagteam] ● 1 suggestion")
 
     def test_a_background_blocker_blocks_the_next_stop_instead_of_a_notice(self):
         self.start(agent="codex")
@@ -214,7 +214,7 @@ class Background(HookRig, unittest.TestCase):
         for i in range(2):                                           # rounds 1 and 2 block
             self.assertEqual(self.stop(other, lines=200 + i, name="other.py").get("decision"), "block")
         # round 3 is the confirm: it can't block, so the author doesn't wait for it
-        self.assertEqual(self.stop(other, lines=202, name="other.py"), {"systemMessage": core.BACKGROUND})
+        self.assertEqual(self.stop(other, lines=202, name="other.py"), {})
         # what the confirm still found stays open as a suggestion, beside the untouched one
         self.assertEqual(sorted(self.open_issues()), [("the cache never expires", "major", "advise"),
                                                       ("the loop skips the last item", "major", "advise")])
@@ -226,11 +226,12 @@ class Background(HookRig, unittest.TestCase):
     def test_no_background_run_when_it_could_not_review_or_start(self):
         self.start()
         write_user_config(use_toml([]))
-        self.assertEqual(self.stop(BUG), {"systemMessage": "[tagteam] ⚠ Not reviewed: no reviewers configured; run tagteam install"})
+        self.assertEqual(self.stop(BUG), {"systemMessage": "[tagteam] ■ not reviewed: no reviewers configured → tagteam install"})
         write_user_config(use_toml(["copilot"]))
         with mock.patch.object(core, "_detach", side_effect=OSError("fork failed")):
             out = self.stop(BUG)
-        self.assertEqual(out["systemMessage"].split(" · ")[0], "[tagteam] ● Suggestions: 1 issue, not blocking")
+        self.assertEqual(out, {})                            # reviewed in the foreground instead, silently
+        self.assertIn("● Suggestions: 1 issue, not blocking", self.seg())
         self.assertEqual((len(self.calls), list(state.path("jobs", "x").parent.iterdir())), (1, []))
 
     def test_the_next_prompt_gets_open_suggestions_as_context(self):
@@ -280,7 +281,7 @@ class Background(HookRig, unittest.TestCase):
         self.start()
         out = self.stop(BUG, lines=200)
         self.assertEqual((out.get("decision"), self.detached[1:]), (None, []))     # a blocking review, and it allowed
-        self.assertIn("● Suggestions: 1 issue, not blocking", out["systemMessage"])
+        self.assertIn("● Suggestions: 1 issue, not blocking", self.seg())
         self.assertEqual(self.open_issues(), [("the loop skips the last item", "major", "advise")])
         self.start()
         out = self.stop({**BUG, "severity": "blocker"}, lines=200)
@@ -289,7 +290,7 @@ class Background(HookRig, unittest.TestCase):
 
     def test_a_blocker_from_a_background_review_blocks_the_next_stop(self):
         self.start()
-        self.assertEqual(self.stop({**BUG, "severity": "blocker"}), {"systemMessage": core.BACKGROUND})
+        self.assertEqual(self.stop({**BUG, "severity": "blocker"}), {})
         self.assertIn("✗ Changes requested: 1 issue to fix (round 1/2)", self.seg())
         self.start("something else")
         out = self.stop(change=False)
@@ -343,9 +344,9 @@ class Background(HookRig, unittest.TestCase):
     def test_a_background_review_with_no_sandbox_does_not_run(self):
         self.start()
         with mock.patch.object(sandbox, "_worktree", side_effect=OSError("no worktrees here")):
-            self.assertEqual(self.stop(BUG), {"systemMessage": core.BACKGROUND})
+            self.assertEqual(self.stop(BUG), {})
         self.assertEqual(self.calls, [])
-        self.assertIn("⚠ Not reviewed: no sandbox for a background review, see tagteam.log", self.seg())
+        self.assertIn("■ Not reviewed: no sandbox for a background review, see tagteam.log", self.seg())
 
     def test_a_killed_background_review_is_recorded_interrupted(self):
         self.run_detached = False
@@ -357,7 +358,7 @@ class Background(HookRig, unittest.TestCase):
                 "mock.patch.object(runner, 'run_all', lambda *a, **k: os.kill(os.getpid(), signal.SIGKILL)).start(); "
                 "core.background(sys.argv[2])")
         self.assertEqual(subprocess.run([sys.executable, "-c", code, str(ROOT), self.detached[-1]]).returncode, -9)
-        self.assertIn("⚠ Review interrupted: stopped before reviewers finished", self.seg())
+        self.assertIn("■ Review interrupted: stopped before reviewers finished", self.seg())
         self.assertEqual(state.read_jsonl(state.path("runs.jsonl"))[-1]["mode"], "advise")
 
     def test_the_detached_child_keeps_the_session_lock_until_it_exits(self):
@@ -377,7 +378,7 @@ class Background(HookRig, unittest.TestCase):
         self.start()
         with mock.patch.dict(os.environ, {"PATH": bin_dir + os.pathsep + os.environ["PATH"]}), \
                 mock.patch.object(core, "_detach", REAL_DETACH):
-            self.assertEqual(self.stop(), {"systemMessage": core.BACKGROUND})
+            self.assertEqual(self.stop(), {})
             self.start("next")
             self.assertEqual(self.session()["prior"], [])            # the child is still reviewing
             self.stop(lines=200)                                      # waits for it, then reviews in the foreground
@@ -403,12 +404,12 @@ class Surfaces(unittest.TestCase):
 
     def test_running(self):
         with self.running(mode="advise", background=True):
-            self.assertIn("tagteam ⟳ Reviewing in background · copilot … 0s", live.segment("claude", "s"))
+            self.assertEqual(live.segment("claude", "s"), "tagteam ⟳")
             self.assertIn("  ⟳ Reviewing in background  claude  copilot … 0s", live.render_watch())
             self.assertIn("⟳ Reviewing in background · :circle.fill: claude → :circle.fill: copilot | color=",
                           live.render_swiftbar())
         with self.running():
-            self.assertIn("tagteam ⟳ Reviewing changes, round 1/2 · copilot … 0s", live.segment("claude", "s"))
+            self.assertEqual(live.segment("claude", "s"), "tagteam ⟳")
             self.assertIn("⟳ Reviewing changes, round 1/2 · :circle.fill: claude → :circle.fill: copilot | color=",
                           live.render_swiftbar())
 
@@ -420,7 +421,8 @@ class Surfaces(unittest.TestCase):
                          "✗ Changes requested: 1 issue to fix (round 1/2)")
         self.assertEqual((live.KINDS["suggestions"]["hex"], live.KINDS["blocked"]["hex"]), ("#3B7DC4,#B3D4FF", "#C8554F,#FFB3B3"))
         live.record_run(self.run_rec())
-        self.assertIn("tagteam\x1b[0m \x1b[38;5;153m● Suggestions: 2 issues, not blocking\x1b[0m", live.segment("claude", "s", color=True))
+        state.write_json(state.path("sessions", "claude-s.json"), {"prior": [{"gate": "advise"}, {"gate": "advise"}]})
+        self.assertIn("tagteam\x1b[0m \x1b[38;5;153m● 2\x1b[0m", live.segment("claude", "s", color=True))
         self.assertIn("● Suggestions: 2 issues, not blocking  (not blocking, 3s)", live.render_watch())
         self.assertIn("● Suggestions: 2 issues, not blocking · not blocking | color=#3B7DC4,#B3D4FF", live.render_swiftbar())
         self.assertIn("sfcolor2=#3B7DC4,#B3D4FF", live.render_swiftbar().splitlines()[0])

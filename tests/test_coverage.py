@@ -111,7 +111,8 @@ class Coverage(HookRig, unittest.TestCase):
         self.start()
         changed = [f"a{i} = -{i}\n" for i in range(80)] + base[80:]
         pathlib.Path(self.repo, "feature.py").write_text("".join(changed))      # 160 lines: large
-        self.stop(timeout=("agy",))
+        self.assertEqual(self.stop(timeout=("agy",)),
+                         {"systemMessage": "[tagteam] ▲ code/tests not reviewed: agy timed out (240s)"})
         pathlib.Path(self.repo, "feature.py").write_text("".join(base[:40] + changed[40:]))   # 80 lines: small
         self.stop()
         self.assertEqual(sorted(self.calls[-1]), ["agy", "copilot"])     # code/tests is still owed

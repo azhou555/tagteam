@@ -66,7 +66,7 @@ output is always plain.
 
 tagteam never sends code to an agent just because it is installed. The list is saved as `reviewers.use`
 in `~/.tagteam/config.toml`, and **with no list, nothing is reviewed**: hooks run, turns are allowed, and
-you see `⚠ Not reviewed: no reviewers configured; run tagteam install`.
+you see `■ not reviewed: no reviewers configured → tagteam install`.
 
 Non-interactive installs (scripts, CI images) give the consent on the command line:
 
@@ -106,8 +106,8 @@ blocking = { small = false, large = true, high_risk = true, docs = true }   # th
   back to the author (`✗ Changes requested`), who fixes them or says why not, for up to
   `limits.max_rounds_per_turn` rounds plus a last confirm review. The confirm review can't block, so it runs
   in the background and its result shows in the status line.
-- **Non-blocking review.** The turn ends at once with `⟳ Reviewing in the background; results appear in
-the status line`. The review runs on its own, against the tree the turn ended with, and spends none of the
+- **Non-blocking review.** The turn ends at once; in Claude Code the status line shows `tagteam ⟳`. The
+  review runs on its own, against the tree the turn ended with, and spends none of the
   turn's rounds. Its issues become suggestions (`● Suggestions: N issues, not blocking`). At the start of the
   next prompt, Claude Code, Codex and OpenCode get the open suggestions as context labelled "not blocking; fix when
   convenient". Copilot and agy can't take added context at that point, so there the suggestions show only
@@ -146,7 +146,7 @@ fix. The plan gate (Claude's `ExitPlanMode`) is always blocking.
 
 Only one review of a session runs at a time. If a background review is still running when the next turn
 ends, that turn waits for it, up to `review.deadline_s`. If it is still running then, the turn is not
-reviewed (`⚠ Not reviewed: earlier review still running`), and the next turn's review covers both turns'
+reviewed (`■ not reviewed: earlier review still running`), and the next turn's review covers both turns'
 changes.
 
 To make every change blocking, set `blocking = { small = true }` under `[review]` in
@@ -161,41 +161,47 @@ and the servers named in the repo's `.mcp.json` and `.github/mcp.json` (Copilot 
 repo's `.claude/settings.json`, `.github/hooks` and `.github/copilot/settings.json` hooks and starts its MCP
 servers, even in a checkout of it). A repo whose `.github` is a symlink out of the checkout keeps both on.
 If a reviewer writes in its own checkout, it is disabled and the turn's notice says so:
-`⚠ disabled codex: wrote outside read-only` (a first write is re-tested on its own; a repeat within 7 days, or
+`▲ codex disabled: wrote outside read-only → tagteam doctor --clear` (a first write is re-tested on its own; a repeat within 7 days, or
 a write during the re-test, stays off until `tagteam doctor --clear`, see [Self-healing](#self-healing)).
 When the shared git config or hooks change during a review, nothing shows who changed them (another session
 or you could have). The run stops, its results are discarded, no reviewer is disabled, and the next turn's
 review covers the code this turn changed (the git config change itself is not reviewed):
-`⚠ Not reviewed: git config or hooks changed during review, see tagteam.log`. Your own edits during a
-review only warn: `⚠ your repo changed during review (see tagteam.log)`.
+`■ not reviewed: git config or hooks changed during review, see tagteam.log`. Your own edits during a
+review only warn: `▲ your repo changed during review → see tagteam.log`.
 
-Each review ends in one of these results. The same text and colors appear in the Claude status line, in
-the notice at the end of the turn, in `tagteam watch` and `tagteam status`, and in the macOS menu bar.
+Every surface answers two separate questions, each with its own symbols, never shared.
 
-| Result                      | Color   | Meaning                                                                                                                                                                                   |
-| --------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `⟳ Reviewing changes`       | peach   | Reviewers are checking this turn now and the author is waiting; shows each reviewer's progress                                                                                            |
-| `⟳ Reviewing in background` | peach   | A non-blocking review is running; the author has moved on                                                                                                                                 |
-| `✓ Review passed`           | mint    | The review found nothing that must be fixed                                                                                                                                               |
-| `✗ Changes requested`       | rose    | Issues were sent back (`N issues to fix (round 1/2)`); the agent must fix them or say why not                                                                                             |
-| `● Suggestions`             | blue    | Issues that don't block (`N issues, not blocking`); the agent is told at its next prompt                                                                                                  |
-| `✓ Issues resolved`         | mint    | An earlier block was settled: `all N fixed and re-checked`, or `changes reverted`                                                                                                         |
-| `⚠ Unresolved`              | apricot | The last re-check still found issues after the fix rounds (`N issues still open after 2 fix rounds`); the turn is allowed                                                                 |
-| `⚠ Not reviewed`            | yellow  | No reviewer was available, no reviewers are configured, the review limit was reached, an earlier review was still running, the repo was too slow to sandbox, or tagteam hit a state error |
-| `⚠ Review failed`           | yellow  | Every reviewer errored or timed out                                                                                                                                                       |
-| `⚠ Review interrupted`      | yellow  | The review stopped before reviewers finished (`stopped before reviewers finished`), for example because its hook process was killed; open issues stay open                                |
+**Your code**, the review's result:
 
-Requested changes stay visible until a later review settles them, so you can tell whether issues were
-fixed. If the follow-up review could not run, the notice adds `· N earlier issues not re-checked`.
+| Symbol | Color | Meaning                                                                                                  |
+| ------ | ----- | -------------------------------------------------------------------------------------------------------- |
+| `⟳`    | peach | Reviewers are checking this turn now                                                                     |
+| `✓`    | mint  | The review found nothing that must be fixed, or an earlier block was settled (fixed, or changes reverted) |
+| `●`    | blue  | Issues that don't block; the agent is told at its next prompt                                            |
+| `✗`    | rose  | Issues to fix (`✗ Changes requested`), or still open after the last fix round (`✗ Unresolved`)            |
+
+**tagteam itself**, a problem with the review rather than with your code:
+
+| Symbol | Color | Meaning                                                                                                   |
+| ------ | ----- | --------------------------------------------------------------------------------------------------------- |
+| `▲`    | amber | Degraded: part of the turn wasn't reviewed (`▲ code/tests not reviewed: agy timed out (240s)`), or a standing problem such as a paused, disabled or logged-out reviewer, unapproved Codex hooks, or hook errors |
+| `■`    | red   | Broken: nothing in the turn was reviewed (`■ not reviewed: opencode, agy timed out (240s)`), with the reason |
+
+Coverage is judged per slot, an artifact kind and a lens (`code/correctness`, `code/tests`,
+`design/design`, ...), out of the reviewer count `review.per_change` asks for. A reviewer that failed but whose
+work a fallback finished is no problem. A reviewer that failed leaves its slot owed: the review point stays
+put, and the next Stop routes that slot again, even when nothing changed since. A slot no listed reviewer
+could take (`▲ code/tests not reviewed: no eligible reviewer`) is not retried. A verdict closes only the
+findings whose slot it covered, and only a fully covered verdict is remembered for the same diff.
+
 Open issues carry over to the next prompt in the same session. A review that finds no blocking issues,
-undoing the changes that raised them, or the last confirm review (`⚠ Unresolved`) closes them. Until then,
+undoing the changes that raised them, or the last confirm review (`✗ Unresolved`) closes them. Until then,
 any change in a later turn is reviewed against them, however small. A failed, skipped or interrupted review
 leaves them open.
 The author can also answer with a rebuttal and no edits; that is re-reviewed too.
 
-Each line also shows how long ago it happened, today's review count, and `⚠ N hook errors (24h)` when hooks
-failed (reviews were skipped). In `tagteam watch` each agent's name is in its install color, and in the
-menu bar each name has a dot in that color. Set `NO_COLOR=1` for plain text.
+In `tagteam watch` each agent's name is in its install color, and in the menu bar each name has a dot in
+that color. Set `NO_COLOR=1` for plain text.
 
 Commands:
 
@@ -206,8 +212,14 @@ tagteam config     # the effective config, and where each value came from (defau
 ```
 
 **Claude status line.** `install` wraps your existing Claude status line (yours still shows) and adds a
-line under it: `tagteam` in sage green, then the latest result. It updates every 2 seconds. `uninstall`
-restores your original.
+line under it with only what needs you now: `tagteam ✓`, `tagteam ⟳` while a review runs, or this session's
+turn problem and open issues, `tagteam ■ not reviewed │ ✗ 2 open`. Counts, ages, reviewer names and standing
+problems are in the menu bar. It updates every 2 seconds. `uninstall` restores your original.
+
+**At the end of a turn**, Claude Code prints nothing when the review passes or only has suggestions (the
+status line shows `✓` or `● N`). It prints one line only for a turn problem, with the reason:
+`[tagteam] ▲ design not reviewed: agy timed out`. Agents without that status line (Codex) get a one-line
+result too: `[tagteam] ✓ passed`.
 
 **Menu bar (macOS).** With [SwiftBar](https://github.com/swiftbar/SwiftBar) installed
 (`brew install --cask swiftbar`), `install` adds a menu bar item covering every agent: a sage
@@ -315,12 +327,12 @@ defaults:
 | Rounds per turn                 | `limits.max_rounds_per_turn = 2`   | After two blocking rounds, one last confirm review runs in the background (it cannot block); then the turn is always allowed                                                                                                                                                                                                                                                                                               |
 | Reviews per hour                | `limits.max_reviews_per_hour = 30` | Across all sessions and agents; past it you see `review limit reached (30 per hour)` and turns are allowed unreviewed. A crashed run still counts                                                                                                                                                                                                                                                                          |
 | No repeat reviews               | always                             | A diff already approved is not reviewed again; a diff already blocked gets the same block re-issued without spending a review                                                                                                                                                                                                                                                                                              |
-| One review at a time            | always                             | A second trigger in the same session waits for the running review, up to `review.deadline_s`; past that, the turn is allowed with `⚠ Not reviewed: earlier review still running` and the next review covers it                                                                                                                                                                                                             |
-| Hook time budget                | `review.deadline_s = 240`          | Reviewers get what is left of `deadline_s` after setup (snapshots, checkouts). If setup alone takes over `min(60, deadline_s / 2)` seconds, the turn is allowed with `⚠ Not reviewed: repo too slow to sandbox, see tagteam.log`. The Stop hook timeout is `2 × deadline_s + 60`: one wait, then one review. A background review that overstays `deadline_s` by two minutes is stopped and shows as `⚠ Review interrupted` |
-| Failure breaker                 | `limits.cooldown_min = 15`         | A reviewer that errors twice in a row is paused for 15 minutes; if all are paused, the turn is allowed with `⚠ Not reviewed`. `tagteam doctor` shows paused reviewers and `tagteam doctor --clear` resumes them. A reviewer that keeps failing is also demoted, see [Self-healing](#self-healing)                                                                                                                                                                                                            |
+| One review at a time            | always                             | A second trigger in the same session waits for the running review, up to `review.deadline_s`; past that, the turn is allowed with `■ not reviewed: earlier review still running` and the next review covers it                                                                                                                                                                                                             |
+| Hook time budget                | `review.deadline_s = 240`          | Reviewers get what is left of `deadline_s` after setup (snapshots, checkouts). If setup alone takes over `min(60, deadline_s / 2)` seconds, the turn is allowed with `■ not reviewed: repo too slow to sandbox, see tagteam.log`. The Stop hook timeout is `2 × deadline_s + 60`: one wait, then one review. A background review that overstays `deadline_s` by two minutes is stopped and shows as `■ not reviewed: stopped before reviewers finished` |
+| Failure breaker                 | `limits.cooldown_min = 15`         | A reviewer that errors twice in a row is paused for 15 minutes; if all are paused, the turn is allowed with `■ not reviewed: no eligible reviewer (… paused)`. `tagteam doctor` shows paused reviewers and `tagteam doctor --clear` resumes them. A reviewer that keeps failing is also demoted, see [Self-healing](#self-healing)                                                                                                                                                                                                            |
 
 If tagteam's own state files can't be read or written, it skips the review and says
-`⚠ Not reviewed: state error, see tagteam.log` rather than risk going past a limit.
+`■ not reviewed: state error, see tagteam.log` rather than risk going past a limit.
 
 There is no dollar cap. `tagteam status`, `watch` and the menu bar show this week's reviews per reviewer
 and the cost the agents reported (`~$1.84 reported; 3 reviews didn't report cost`).
@@ -395,7 +407,7 @@ tagteam doctor
   entries stay and `install` says which agent and why.
 - **Reviews pause until you confirm reviewers.** An old config's `enabled` flags are never read as consent. The
   prompt preselects the agents you had enabled; type their numbers to keep them. Until then turns show
-  `⚠ Not reviewed: no reviewers configured; run tagteam install`.
+  `■ not reviewed: no reviewers configured → tagteam install`.
 - If you have a `~/.tagteam/config.toml` from before, your routing doesn't change: when it has no
   `routing.mode`, `install` writes `mode = "quota"` (with the bundled agent table and any `[agents.*]`
   tuning you had), so reviewers are still picked by usage headroom. Set `routing.mode = "ordered"` to use

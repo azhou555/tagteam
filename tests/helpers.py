@@ -154,3 +154,11 @@ class HookRig:
     def claude(self, event, **kw):
         return {"hook_event_name": event, "session_id": "sess1", "cwd": self.repo, "prompt_id": "p",
                 "transcript_path": "/Users/u/.claude/projects/x.jsonl", **kw}
+
+
+def shown(agent="claude", session="sess1"):
+    """The session's last outcome as run history words it (the status line itself shows only `✓`, `✗ N open`...)."""
+    from tagteam import live
+    live.active()                                    # records a killed review, as any reader does
+    last = live._load_status(__import__("time").time())["sessions"].get(f"{agent}:{session}")
+    return live.summary(last) if last else ""

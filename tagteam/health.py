@@ -102,6 +102,9 @@ def _turn(run):
         return []
     if reason:
         what, _, fix = REASONS.get(reason, reason).partition(" → ")
+        if run.get("stops_in_a_row"):
+            what += f" ({run['stops_in_a_row']} in a row)"
+            fix = "check `git config --list --show-origin` and .git/hooks"
         out = [Problem("broken", "turn", "", f"not reviewed: {what}", fix or None)]
     elif "assignments" in run:
         out = _coverage(run["assignments"])
@@ -201,7 +204,7 @@ def _maintenance(now):
 
 
 def notice(now=None):
-    """" · ⚠ text; text" for needs-you items not shown in the last day (stamped as shown), else ""."""
+    """" · ▲ text; text" for needs-you items not shown in the last day (stamped as shown), else ""."""
     now = time.time() if now is None else now
     fresh = []
 
@@ -210,4 +213,4 @@ def notice(now=None):
         fresh.extend((k, t) for k, t in needs_you(d) if now - seen.get(k, 0) >= 86400 or seen.get(k, 0) > now)
         return {**d, "noticed": {**seen, **{k: now for k, _ in fresh}}} if fresh else None
     update(stamp)
-    return " · ⚠ " + "; ".join(t for _, t in fresh) if fresh else ""
+    return " · ▲ " + "; ".join(t for _, t in fresh) if fresh else ""

@@ -3,7 +3,7 @@ Imports only `state` up front (config only when a run is recorded) so a 2s tick 
 
 active/<run_id>.json   one per running review; its owner holds active/<run_id>.lock for its whole life
 runs.jsonl             one line per finished review (a "review" = a run, not a reviewer call)
-status.json            rollup the status line reads: today's count, last result per session, recent hook errors
+status.json            rollup the status line reads: last result per session, recent hook errors
 """
 import contextlib
 import fcntl
@@ -95,8 +95,6 @@ def _day(ts):
 
 def _load_status(now):
     s = state.read_json(state.path("status.json")) or {}
-    if s.get("day") != _day(now):
-        s["day"], s["today"] = _day(now), 0
     s.setdefault("sessions", {})
     s["errors"] = [t for t in s.get("errors", []) if t >= now - ERROR_WINDOW]
     return s
@@ -131,18 +129,18 @@ def _on_review(run):
 
 
 def _roll(run, now=None):
-    """Append and roll up, atomically with respect to other writers. The rollup counts the run on the day it
-    finished (`now`); backfill passes the run's own start time."""
+    """Append and roll up, atomically with respect to other writers. `now` is when the run finished; backfill
+    passes the run's own start time."""
     now = now or time.time()
     with state.locked("runs"):
         state.append_jsonl(state.path("runs.jsonl"), run)
         s = _load_status(now)
-        s["today"] += bool(run.get("reviewers"))      # a notice or a revert is not a review
         s["sessions"] = {k: v for k, v in s["sessions"].items() if v["ts"] >= now - SESSION_TTL}
         s["sessions"][f"{run['author']}:{run['session_id']}"] = {
             k: run[k] for k in ("ts", "action", "blocking", "advisory", "reviewers", "failed", "round")}
         s["sessions"][f"{run['author']}:{run['session_id']}"].update(
-            {k: run[k] for k in ("prior", "confirm", "reason", "max_rounds", "mode", "suggestions") if k in run})
+            {k: run[k] for k in ("prior", "confirm", "reason", "max_rounds", "mode", "suggestions", "assignments",
+                                 "fallback_for", "disabled", "real_repo_changed", "stops_in_a_row") if k in run})
         state.write_json(state.path("status.json"), s)
 
 
@@ -188,26 +186,30 @@ AGENTS = {"claude": {"ansi": 215, "hex": "#C8692E,#FFB87A"},                    
           "agy": {"ansi": 111, "hex": "#3F72C4,#8FB8FF"},                            # blue
           "opencode": {"ansi": 186, "hex": "#8C8A2E,#E6E39A"}}                       # khaki
 DOT = ":circle.fill:"                                # SwiftBar colors a whole line's text, so an agent gets a dot
-KINDS = {
+# Two axes, glyphs never shared. Your code: the review's outcome.
+CODE = {
     "running": {"icon": "⟳", "label": "Reviewing", "ansi": 223, "sf": "arrow.triangle.2.circlepath",
                 "hex": "#C27C2C,#FFD8A8"},
     "passed": {"icon": "✓", "label": "Review passed", "ansi": 158, "sf": "checkmark.seal.fill",
                "hex": "#3A9E6F,#B5EAD7"},
-    "blocked": {"icon": "✗", "label": "Changes requested", "ansi": 217, "sf": "xmark.octagon.fill",
-                "hex": "#C8554F,#FFB3B3"},
-    "suggestions": {"icon": "●", "label": "Suggestions", "ansi": 153, "sf": "lightbulb.fill",
-                    "hex": "#3B7DC4,#B3D4FF"},
     "resolved": {"icon": "✓", "label": "Issues resolved", "ansi": 158, "sf": "checkmark.seal.fill",
                  "hex": "#3A9E6F,#B5EAD7"},
-    "unresolved": {"icon": "⚠", "label": "Unresolved", "ansi": 216, "sf": "exclamationmark.triangle.fill",
-                   "hex": "#C46A3A,#FFC9A8"},
-    "unreviewed": {"icon": "⚠", "label": "Not reviewed", "ansi": 229, "sf": "exclamationmark.circle.fill",
-                   "hex": "#B08A1E,#FFF1A8"},
-    "failed": {"icon": "⚠", "label": "Review failed", "ansi": 229, "sf": "exclamationmark.circle.fill",
-               "hex": "#B08A1E,#FFF1A8"},
-    "interrupted": {"icon": "⚠", "label": "Review interrupted", "ansi": 229, "sf": "exclamationmark.circle.fill",
-                    "hex": "#B08A1E,#FFF1A8"},
+    "suggestions": {"icon": "●", "label": "Suggestions", "ansi": 153, "sf": "lightbulb.fill",
+                    "hex": "#3B7DC4,#B3D4FF"},
+    "blocked": {"icon": "✗", "label": "Changes requested", "ansi": 217, "sf": "xmark.octagon.fill",
+                "hex": "#C8554F,#FFB3B3"},
+    "unresolved": {"icon": "✗", "label": "Unresolved", "ansi": 217, "sf": "xmark.octagon.fill",
+                   "hex": "#C8554F,#FFB3B3"},
 }
+# tagteam itself: a Problem's level (health.GLYPH).
+TAGTEAM = {
+    "degraded": {"icon": health.GLYPH["degraded"], "ansi": 221, "sf": "exclamationmark.triangle.fill",
+                 "hex": "#B07A12,#FFD27A"},
+    "broken": {"icon": health.GLYPH["broken"], "ansi": 210, "sf": "xmark.square.fill", "hex": "#B8433C,#FF9E9E"},
+}
+# A run nobody reviewed has no code outcome: it shows as broken, under its own label.
+KINDS = {**CODE, **{k: {**TAGTEAM["broken"], "label": label} for k, label in (
+    ("unreviewed", "Not reviewed"), ("failed", "Review failed"), ("interrupted", "Review interrupted"))}}
 
 
 REASONS = {"no reviewers configured": "no reviewers configured; run tagteam install"}
@@ -252,9 +254,17 @@ def outcome(run):
 
 
 def summary(run):
-    """Plain one-line outcome for logs, `status`, `watch`, and the completion message."""
+    """Plain one-line outcome for logs, `status` and run history."""
     kind, detail = outcome(run)
     return f"{KINDS[kind]['icon']} {KINDS[kind]['label']}: {detail}"
+
+
+def result(run):
+    """The code axis in a few words (`✓ passed`, `● 2 suggestions`), or None when nobody reviewed it."""
+    kind, n = outcome(run)[0], run.get("blocking", 0)
+    words = {"passed": "passed", "resolved": "resolved", "blocked": f"{n} to fix", "unresolved": f"{n} still open",
+             "suggestions": _plural(run.get("suggestions", 0), "suggestion")}
+    return f"{CODE[kind]['icon']} {words[kind]}" if kind in words else None
 
 
 def _dur(secs):
@@ -344,29 +354,35 @@ def open_issues(now=None):
     return out
 
 
+def short(p):
+    """A turn problem in at most three words: `not reviewed`, `code/tests not reviewed`, `copilot disabled`."""
+    if p.what.startswith("not reviewed"):
+        return "not reviewed" if not p.who else f"{p.who} not reviewed" if "," not in p.who else "partly reviewed"
+    return " ".join(f"{p.who} {p.what}".split(":")[0].split()[:3])
+
+
 def segment(agent, session_id, now=None, color=False):
-    """The tagteam line for one agent session's status bar."""
+    """The tagteam line for one agent session's status bar: only what needs the user now. This session's turn
+    problem and its open findings; `✓` otherwise. Counts, ages, names and maintenance live in the menu bar."""
+    from . import limits
     now = now or time.time()
     paint = Paint(color)
-    running = active(now)
-    mine = [r for r in running if r["author"] == agent and r["session_id"] == session_id]
-    s = _load_status(now)
-    head = paint.brand("tagteam")
-    if mine:
-        r = mine[-1]
-        parts = [f"{head} {paint.kind('running', _doing(r))}", _progress(r, now, paint)]
-    elif last := s["sessions"].get(f"{agent}:{session_id}"):
-        kind, detail = outcome(last)
-        parts = [f"{head} {paint.kind(kind, summary(last))}", paint.dim(_ago(last["ts"], now))]
-    else:
-        parts = [f"{head} {paint.dim('no review yet this session')}"]
-    parts.append(paint.dim(f"{_plural(s['today'], 'review')} today"))
-    if len(running) > len(mine):
-        parts.append(paint.kind("running", f"+{len(running) - len(mine)} running elsewhere"))
-    if s["errors"]:
-        parts.append(paint.kind("blocked", f"⚠ {_plural(len(s['errors']), 'hook error')} (24h)"))
-    parts += [paint.kind("blocked", "⚠ " + text) for _, text in health.needs_you()]
-    return " · ".join(parts)
+    running = [r for r in active(now) if r["author"] == agent and r["session_id"] == session_id]
+    last = _load_status(now)["sessions"].get(f"{agent}:{session_id}")
+    sess = state.read_json(state.path("sessions", f"{limits.safe_session_key(agent, session_id)}.json")) or {}
+    prior = [f for f in sess.get("prior") or [] if isinstance(f, dict)]
+    blocking = [f for f in prior if f.get("gate", "block") == "block"]
+    parts = []
+    if running:
+        parts.append(paint.kind("running", CODE["running"]["icon"]))
+    elif problems := sorted(health.problems(last, maintenance=False, now=now) if last else [],
+                            key=lambda p: p.level != "broken"):
+        parts.append(paint.fg(TAGTEAM[problems[0].level]["ansi"], f"{health.GLYPH[problems[0].level]} {short(problems[0])}"))
+    if blocking or prior and last and outcome(last)[0] == "unresolved":   # the confirm round left them open
+        parts.append(paint.kind("blocked", f"{CODE['blocked']['icon']} {len(blocking or prior)} open"))
+    elif prior:
+        parts.append(paint.kind("suggestions", f"{CODE['suggestions']['icon']} {len(prior)}"))
+    return f"{paint.brand('tagteam')} " + (" │ ".join(parts) or paint.kind("passed", CODE["passed"]["icon"]))
 
 
 def _today_and_week(now):

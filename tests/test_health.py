@@ -21,9 +21,9 @@ class Health(unittest.TestCase):
         health.save(NEEDS)
         self.assertEqual(health.needs_you(), [("copilot", "copilot: not logged in → copilot login")])
         t = time.time()
-        self.assertEqual(health.notice(t), " · ⚠ copilot: not logged in → copilot login")
+        self.assertEqual(health.notice(t), " · ▲ copilot: not logged in → copilot login")
         self.assertEqual(health.notice(t + 10), "")
-        self.assertEqual(health.notice(t + 86401), " · ⚠ copilot: not logged in → copilot login")
+        self.assertEqual(health.notice(t + 86401), " · ▲ copilot: not logged in → copilot login")
 
     def test_authors_need_you_in_their_own_namespace(self):
         health.save({"authors": {"claude": {"status": "needs_you", "reason": "stale hooks → tagteam install"}}})

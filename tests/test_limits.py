@@ -8,12 +8,12 @@ import time
 import unittest
 from unittest import mock
 
-from tests.helpers import CFG, HookRig, finding, make_repo, state, use_toml, write_user_config  # noqa: F401
+from tests.helpers import CFG, HookRig, finding, make_repo, shown, state, use_toml, write_user_config  # noqa: F401
 
 from tagteam import config, limits, live, quota, router, runner
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-NOTICE = "[tagteam] ⚠ Not reviewed: review limit reached ({n} per hour)"
+NOTICE = "[tagteam] ■ not reviewed: review limit reached ({n} per hour)"
 
 
 def wait_for(paths, timeout=20):
@@ -375,7 +375,7 @@ class Guards(HookRig, unittest.TestCase):
         with mock.patch.object(state, "locked", locked):
             out = self.stop()
         self.assertEqual(self.calls, [])
-        self.assertEqual(out["systemMessage"], "[tagteam] ⚠ Not reviewed: state error, see tagteam.log")
+        self.assertEqual(out["systemMessage"], "[tagteam] ■ not reviewed: state error, see tagteam.log")
 
     def test_unreadable_safety_list_fails_closed(self):
         for name in ("disabled.json", "cooldowns.json"):
@@ -385,7 +385,7 @@ class Guards(HookRig, unittest.TestCase):
                 self.start()
                 out = self.stop()
                 self.assertEqual(self.calls, [])
-                self.assertEqual(out["systemMessage"], "[tagteam] ⚠ Not reviewed: state error, see tagteam.log")
+                self.assertEqual(out["systemMessage"], "[tagteam] ■ not reviewed: state error, see tagteam.log")
                 limits.disable("codex", "x")
                 quota.cooldown("codex", 15)
                 self.assertEqual(state.path(name).read_text(), "{not json")     # never "repaired" to one entry
@@ -433,7 +433,6 @@ class Guards(HookRig, unittest.TestCase):
         self.start()
         first = self.stop(self.blocker())
         self.assertEqual(first["decision"], "block")
-        today = state.read_json(state.path("status.json"))["today"]
         runs = state.read_jsonl(state.path("runs.jsonl"))
         self.rewind()
         second = self.stop(self.blocker(), change=False)
@@ -443,14 +442,13 @@ class Guards(HookRig, unittest.TestCase):
         recorded = state.read_jsonl(state.path("runs.jsonl"))          # the re-issue is shown, but spawned and spent nothing
         self.assertEqual(recorded[:-1], runs)
         self.assertEqual((recorded[-1]["round"], recorded[-1]["reviewers"], recorded[-1]["blocking"]), (2, [], 1))
-        self.assertEqual(state.read_json(state.path("status.json"))["today"], today)
-        self.assertIn("1 issue still open after fixes (round 2/2)", live.segment("claude", "sess1"))
+        self.assertIn("1 issue still open after fixes (round 2/2)", shown())
         sf = self.core._session_file(mock.Mock(agent="claude", session_id="sess1"))
         self.assertEqual(state.read_json(sf)["round"], 2)
         self.rewind()
         third = self.stop(self.blocker(), change=False)                    # round 3 is the confirm round: no spawn, no block
-        self.assertEqual(third, {"systemMessage": self.core.BACKGROUND})
-        self.assertIn("⚠ Unresolved: 1 issue still open after 2 fix rounds", live.segment("claude", "sess1"))
+        self.assertEqual(third, {})
+        self.assertIn("✗ Unresolved: 1 issue still open after 2 fix rounds", shown())
         self.assertEqual(len(self.calls), 1)
         last = state.read_jsonl(state.path("runs.jsonl"))[-1]
         self.assertEqual((last["confirm"], last["reviewers"], last["blocking"]), (True, [], 1))
@@ -482,7 +480,7 @@ class Guards(HookRig, unittest.TestCase):
         with mock.patch("fcntl.flock", flaky):
             out = self.stop()
         self.assertEqual(self.calls, [])
-        self.assertEqual(out["systemMessage"], "[tagteam] ⚠ Not reviewed: state error, see tagteam.log")
+        self.assertEqual(out["systemMessage"], "[tagteam] ■ not reviewed: state error, see tagteam.log")
         self.assertEqual(state.read_jsonl(state.path("runs.jsonl"))[-1]["reason"], "state error, see tagteam.log")
         self.calls.clear()
         real_open = open
@@ -614,8 +612,7 @@ with mock.patch.object(harnesses, "detected", return_value=["claude", "copilot"]
         (work / "release").write_text("")
         outs = {n: json.loads(p.communicate(timeout=20)[0].strip().splitlines()[-1]) for n, p in procs.items()}
         self.assertEqual(len((work / "pids").read_text().split()), 2)         # one review for s, one for t
-        self.assertEqual(sum(outs[k] == {} for k in ("s1", "s2")), 1)
-        self.assertNotEqual(outs["t"], {})
+        self.assertEqual(list(outs.values()), [{}, {}, {}])     # passes, and a wait that found nothing new: silent
 
 
 if __name__ == "__main__":

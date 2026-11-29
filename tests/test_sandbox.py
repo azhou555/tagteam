@@ -15,7 +15,7 @@ from unittest import mock
 
 from tests.helpers import HookRig, finding, make_repo, sh, state, use_toml, write_user_config
 
-from tagteam import changes, config, core, harnesses, limits, router, runner, sandbox
+from tagteam import changes, config, core, harnesses, health, limits, router, runner, sandbox
 from tagteam.harnesses.base import Reviewer, no_usage
 
 APPROVE = {"verdict": "approve", "summary": "", "findings": []}
@@ -222,7 +222,7 @@ class EndToEnd(HookRig, unittest.TestCase):
     def test_slow_setup_skips_the_review_and_cleans_up(self):
         out, deadlines = self.timed_stop(61.0)
         self.assertEqual((deadlines, self.calls), ([], []))
-        self.assertEqual(out["systemMessage"], "[tagteam] ⚠ Not reviewed: repo too slow to sandbox, see tagteam.log")
+        self.assertEqual(out["systemMessage"], "[tagteam] ■ not reviewed: repo too slow to sandbox, see tagteam.log")
         self.assertEqual(len(worktrees(self.repo)), 1)
         last = state.read_jsonl(state.path("runs.jsonl"))[-1]
         self.assertEqual((last["reason"], last["reviewers"]), (core.SLOW_SETUP, []))
@@ -269,9 +269,11 @@ class EndToEnd(HookRig, unittest.TestCase):
         with mock.patch.object(harnesses, "get", get):
             out = self.run_hook("claude", "x", self.claude("Stop", stop_hook_active=False))
         self.assertEqual(out["decision"], "block")                       # the round's verdict is still delivered
-        self.assertIn("disabled copilot: wrote outside read-only (tagteam doctor --clear)", out["reason"])
         self.assertEqual(list(limits.disabled()), ["copilot"])
-        self.assertEqual(state.read_jsonl(state.path("runs.jsonl"))[-1]["disabled"], ["copilot"])
+        run = state.read_jsonl(state.path("runs.jsonl"))[-1]
+        self.assertEqual(run["disabled"], ["copilot"])
+        self.assertIn("▲ copilot disabled: wrote outside read-only → tagteam doctor --clear",
+                      [health.line(p) for p in health.problems(run, maintenance=False)])
         limits.clear_disabled()
         self.assertEqual(limits.disabled(), {})
         self.assertEqual(router.candidates("claude", config.load()), ["copilot", "codex"])
@@ -300,7 +302,7 @@ class EndToEnd(HookRig, unittest.TestCase):
         out = self.stop_two("git config core.hooksPath /evil", BLOCK)
         self.assertEqual(limits.disabled(), {})
         self.assertNotIn("decision", out)                                 # the stopped run's verdict is discarded
-        self.assertIn("⚠ Not reviewed: git config or hooks changed during review, see tagteam.log", out["systemMessage"])
+        self.assertIn("■ not reviewed: git config or hooks changed during review, see tagteam.log", out["systemMessage"])
         run = state.read_jsonl(state.path("runs.jsonl"))[-1]
         self.assertEqual((run["reason"], run.get("disabled")), (core.STOPPED, None))
         self.assertEqual(subprocess.run(["git", "-C", self.repo, "config", "core.hooksPath"], capture_output=True,
@@ -337,7 +339,7 @@ class EndToEnd(HookRig, unittest.TestCase):
         for i in range(3):
             self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt=f"turn {i}"))
             out = self.stop(f"git config tagteam.x {i}", name=f"f{i}.py")
-        self.assertIn("⚠ 3 reviews in a row stopped in this repo by git config or hook changes", out["systemMessage"])
+        self.assertIn("(3 in a row) → check `git config --list --show-origin` and .git/hooks", out["systemMessage"])
         self.stop("true", name="ok.py")
         self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="again"))
         out = self.stop("git config tagteam.x 9", name="g.py")
@@ -354,7 +356,7 @@ class EndToEnd(HookRig, unittest.TestCase):
         self.assertEqual(limits.disabled(), {})
         run = state.read_jsonl(state.path("runs.jsonl"))[-1]
         self.assertIn("+branch.feature.remote=origin", run["real_repo_changed"])
-        self.assertIn("⚠ your repo changed during review (see tagteam.log)", out["systemMessage"])
+        self.assertIn("▲ your repo changed during review → see tagteam.log", out["systemMessage"])
 
     def test_sandbox_write_is_logged_by_file(self):
         self.stop("echo x > pwned.txt")
@@ -363,14 +365,14 @@ class EndToEnd(HookRig, unittest.TestCase):
     def test_hook_install_in_shared_git_dir_stops_the_review(self):
         out = self.stop_two("echo x > $(git rev-parse --git-common-dir)/hooks/pre-commit")
         self.assertEqual(limits.disabled(), {})
-        self.assertIn("⚠ Not reviewed: git config or hooks changed during review", out["systemMessage"])
+        self.assertIn("■ not reviewed: git config or hooks changed during review", out["systemMessage"])
 
     def test_guilty_reviewer_and_repo_change_show_both_notices(self):
         out = self.stop(f"echo x > pwned.txt; echo y > {self.repo}/user.txt")
         self.assertEqual(list(limits.disabled()), ["copilot"])
         self.assertIn("user.txt", state.read_jsonl(state.path("runs.jsonl"))[-1]["real_repo_changed"])
-        self.assertIn("⚠ disabled copilot", out["systemMessage"])
-        self.assertIn("⚠ your repo changed during review", out["systemMessage"])
+        self.assertIn("▲ copilot disabled", out["systemMessage"])
+        self.assertIn("▲ your repo changed during review", out["systemMessage"])
 
     def test_user_edit_during_review_disables_nobody_but_warns(self):
         out = self.stop(f"echo x > {self.repo}/user.txt; git -C {self.repo} update-ref refs/heads/other HEAD")
@@ -379,7 +381,7 @@ class EndToEnd(HookRig, unittest.TestCase):
         self.assertIn("user.txt", run["real_repo_changed"])
         self.assertIn("refs/heads/other", run["real_repo_changed"])
         self.assertNotIn("disabled", run)
-        self.assertIn("⚠ your repo changed during review (see tagteam.log)", out["systemMessage"])
+        self.assertIn("▲ your repo changed during review → see tagteam.log", out["systemMessage"])
 
     def test_remote_ref_moves_are_ignored(self):
         self.stop(f"git -C {self.repo} update-ref refs/remotes/origin/main HEAD")
@@ -564,7 +566,7 @@ class OutsideEdit(unittest.TestCase):
                 mock.patch.object(harnesses, "get", fake_harness(f"echo v2 > {plan}")):
             action, msg, _, _, _ = core.review(ev, config.load(), s, [artifact], 1, "turn", limits.HELD)
         self.assertEqual(limits.disabled(), {})
-        self.assertIn("⚠ your repo changed during review (see tagteam.log)", msg)
+        self.assertIn("▲ your repo changed during review → see tagteam.log", msg)
         self.assertEqual(state.read_jsonl(state.path("runs.jsonl"))[-1]["real_repo_changed"], [plan])
         write_user_config("")
 

@@ -8,8 +8,8 @@ from tests.helpers import (ALL_AGENTS, CFG, FULL, HookRig, art, clear_user_confi
                            write_user_config)
 from tagteam import core, harnesses, health, live, quota, router, runner  # noqa: E402
 
-NOTICE_NONE = "[tagteam] ⚠ Not reviewed: no reviewers configured; run tagteam install"
-NOTICE_UNAVAILABLE = "[tagteam] ⚠ Not reviewed: no eligible reviewer"
+NOTICE_NONE = "[tagteam] ■ not reviewed: no reviewers configured → tagteam install"
+NOTICE_UNAVAILABLE = "[tagteam] ■ not reviewed: no eligible reviewer"
 
 
 def cfg_with(use, mode="ordered", **per_change):
@@ -195,7 +195,8 @@ class Consent(HookRig, unittest.TestCase):
         last = state.read_jsonl(state.path("runs.jsonl"))[-1]
         self.assertEqual(last["reviewers"], [])
         self.assertEqual(live.outcome(last)[0], "unreviewed")
-        self.assertEqual(live.summary(last), notice.removeprefix("[tagteam] "))
+        self.assertEqual([health.line(p) for p in health.problems(last, maintenance=False)],
+                         [notice.removeprefix("[tagteam] ")])
 
     def test_no_list_no_spawn(self):
         cases = {"missing user config": None, "empty use": use_toml([]), "repo only": None}

@@ -31,7 +31,7 @@ def hook(agent, phase):
             cfg = config.load(repo)
         except config.ConfigError as e:
             state.log("config error, not reviewing", agent=agent, phase=phase, error=str(e))
-            notice = {"action": "allow", "message": f"{adapters.MARKER} ⚠ Not reviewed: config error, see tagteam.log"}
+            notice = {"action": "allow", "message": f"{adapters.MARKER} {health.GLYPH['broken']} not reviewed: config error, see tagteam.log"}
             print(adapters.encode(agent, ev.phase, notice if ev.phase in ("turn-end", "plan-gate") else None))
             return
         verdict = core.HANDLERS[ev.phase](ev, cfg)

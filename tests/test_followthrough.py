@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest import mock
 
-from tests.helpers import ROOT, HookRig, finding, sh, state, use_toml
+from tests.helpers import ROOT, HookRig, finding, sh, state, use_toml, shown
 
 from tagteam import core, limits, live, runner
 
@@ -55,7 +55,7 @@ class FollowThrough(HookRig, unittest.TestCase):
             return self.run_hook("claude", "x", {**PLAN, "cwd": self.repo, "tool_input": {"plan": text}})
 
     def seg(self):
-        return live.segment("claude", "sess1")
+        return shown()
 
     def last_prompt(self):
         return next(iter(self.calls[-1].values()))
@@ -74,8 +74,8 @@ class FollowThrough(HookRig, unittest.TestCase):
         self.assertIn("✗ Changes requested: 2 issues still open after fixes (round 2/2)", self.seg())
         out = self.stop(issues(1))
         self.assertEqual(len(self.calls), 3)
-        self.assertEqual(out, {"systemMessage": core.BACKGROUND})   # the confirm can't block: the author doesn't wait
-        self.assertIn("⚠ Unresolved: 1 issue still open after 2 fix rounds", self.seg())
+        self.assertEqual(out, {})   # the confirm can't block: the author doesn't wait
+        self.assertIn("✗ Unresolved: 1 issue still open after 2 fix rounds", self.seg())
         self.stop(issues(1))
         self.assertEqual(len(self.calls), 3)                 # a fourth Stop spawns nothing
         self.start()                                         # a new prompt starts over; settle it this time
@@ -119,7 +119,7 @@ class FollowThrough(HookRig, unittest.TestCase):
         self.start()
         self.small_fix()
         out = self.stop(change=False)
-        self.assertIn("copilot reviewed 2 changed lines", out["systemMessage"])   # under min_changed_lines
+        self.assertEqual(out, {})                            # reviewed though under min_changed_lines; silent
         self.assertIn("alpha breaks when input is empty", self.last_prompt())
         self.assertIn("✓ Issues resolved: all 2 fixed and re-checked", self.seg())
         self.start()
@@ -144,7 +144,7 @@ class FollowThrough(HookRig, unittest.TestCase):
         self.start()
         for _ in range(3):
             self.stop(issues(1))
-        self.assertIn("⚠ Unresolved: 1 issue still open after 2 fix rounds", self.seg())
+        self.assertIn("✗ Unresolved: 1 issue still open after 2 fix rounds", self.seg())
         # nothing blocks again this cycle, but the issue it still found stays open as a suggestion
         self.assertEqual([(f["claim"], f["gate"]) for f in self.session()["prior"]],
                          [("alpha breaks when input is empty", "advise")])
@@ -152,7 +152,8 @@ class FollowThrough(HookRig, unittest.TestCase):
         self.small_fix()                                     # a fix to its file re-checks it, without blocking
         out = self.stop(change=False)
         self.assertNotIn("decision", out)
-        self.assertIn("✓ Issues resolved: all 1 fixed and re-checked", out["systemMessage"])
+        self.assertEqual(out, {})                            # a pass says nothing: the status line shows ✓
+        self.assertIn("✓ Issues resolved: all 1 fixed and re-checked", self.seg())
         self.assertEqual((len(self.calls), self.session()["prior"]), (4, []))
 
     def test_confirm_round_with_no_verdict_leaves_the_issues_open(self):
@@ -163,7 +164,7 @@ class FollowThrough(HookRig, unittest.TestCase):
         self.stop(issues(1))
         self.stop(issues(1))
         self.stop(runner_fn=failing)
-        self.assertIn("⚠ Review failed: every reviewer errored or timed out · 1 earlier issue not re-checked", self.seg())
+        self.assertIn("■ Review failed: every reviewer errored or timed out · 1 earlier issue not re-checked", self.seg())
         self.assertEqual(len(self.session()["prior"]), 1)
         self.start()
         self.small_fix()
@@ -192,7 +193,7 @@ class FollowThrough(HookRig, unittest.TestCase):
                 "sys.stdin = io.StringIO(sys.argv[2]); cli.hook('claude', 'x')")
         stop = json.dumps(self.claude("Stop", stop_hook_active=True, last_assistant_message="fixed"))
         self.assertEqual(subprocess.run([sys.executable, "-c", code, str(ROOT), stop]).returncode, -9)
-        self.assertIn("⚠ Review interrupted: stopped before reviewers finished · 2 earlier issues not re-checked",
+        self.assertIn("■ Review interrupted: stopped before reviewers finished · 2 earlier issues not re-checked",
                       self.seg())
         self.seg()
         self.assertEqual([r.get("reason") for r in state.read_jsonl(state.path("runs.jsonl"))], [None, "interrupted"])
@@ -214,8 +215,8 @@ class FollowThrough(HookRig, unittest.TestCase):
             self.assertIn(s, p)
         again = self.stop(issues(1), change=False, message=reply)       # round 3 is the confirm round, and a repeat
         self.assertEqual(len(self.calls), 2)                            # of the same rebuttal re-issues, not re-spends
-        self.assertEqual(again, {"systemMessage": core.BACKGROUND})
-        self.assertIn("⚠ Unresolved: 1 issue still open after 2 fix rounds", self.seg())
+        self.assertEqual(again, {})
+        self.assertIn("✗ Unresolved: 1 issue still open after 2 fix rounds", self.seg())
 
     def test_repeated_rebuttal_reissues_without_a_review(self):
         from tests.helpers import write_user_config
@@ -283,7 +284,7 @@ class FollowThrough(HookRig, unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(state.read_json(sf)["round"], 2)
         self.assertIn("✗ Changes requested: 1 issue to fix (round 2/2)", self.seg())
-        self.assertIn("1 review today", self.seg())
+        self.assertIn("Reviews today: 1", live.render_watch())
 
     def test_revert_redo_loop_cannot_land_blocked_code_as_resolved(self):
         self.start()
@@ -303,7 +304,7 @@ class FollowThrough(HookRig, unittest.TestCase):
             last = redo()                                    # redo: block re-issued, then the confirm round
         self.assertEqual(len(self.calls), 1)
         self.assertNotIn("decision", last)
-        self.assertIn("⚠ Unresolved: 1 issue still open after 2 fix rounds", self.seg())
+        self.assertIn("✗ Unresolved: 1 issue still open after 2 fix rounds", self.seg())
         self.assertNotIn("Issues resolved", self.seg())
         self.assertEqual(redo(), {})                         # the hook ends: no loop
         self.assertEqual(len(self.calls), 1)
@@ -334,8 +335,8 @@ class FollowThrough(HookRig, unittest.TestCase):
         out = self.stop(change=False)
         self.assertEqual(len(self.calls), 1)
         self.assertIn("✓ Issues resolved: changes reverted", self.seg())
-        self.assertIn("✓ Issues resolved: changes reverted", out["systemMessage"])
-        self.assertIn("1 review today", self.seg())          # no review was spent
+        self.assertEqual(out, {})
+        self.assertIn("Reviews today: 1", live.render_watch())   # no review was spent
         self.assertEqual(live.week_spend()[0], 1)
         self.assertEqual(self.stop(change=False), {})
 
@@ -347,7 +348,7 @@ class FollowThrough(HookRig, unittest.TestCase):
             self.calls.append(jobs)
             return {r: ({"reviewer": r, "ok": False, "duration": 1}, None) for r in jobs}
         self.stop(runner_fn=failing)
-        self.assertIn("⚠ Review failed: every reviewer errored or timed out · 2 earlier issues not re-checked", self.seg())
+        self.assertIn("■ Review failed: every reviewer errored or timed out · 2 earlier issues not re-checked", self.seg())
         self.stop()                                          # the issues are still owed a re-check
         self.assertIn("✓ Issues resolved: all 2 fixed and re-checked", self.seg())
 
@@ -386,7 +387,7 @@ class FollowThrough(HookRig, unittest.TestCase):
         out = self.plan("plan v3\nstep\n", verdict(issue))
         self.assertNotIn("hookSpecificOutput", out)
         self.assertEqual(len(self.calls), 3)
-        self.assertIn("⚠ Unresolved: 1 issue still open after 2 fix rounds", self.seg())
+        self.assertIn("✗ Unresolved: 1 issue still open after 2 fix rounds", self.seg())
         self.plan("plan v4\nstep\n")                         # allowed, state reset: a fresh plan is reviewed from round 1
         self.assertEqual(len(self.calls), 4)
         self.assertEqual(state.read_jsonl(state.path("runs.jsonl"))[-1]["round"], 1)
@@ -405,9 +406,9 @@ class Display(unittest.TestCase):
         self.assertIn(f"sfcolor2={live.KINDS['resolved']['hex']}", head)
         live.record_run(self.run_rec(confirm=True, blocking=1, prior=2))
         head = live.render_swiftbar().splitlines()[0]
-        self.assertIn(":exclamationmark.triangle.fill:", head)
-        self.assertIn("sfcolor2=#C46A3A,#FFC9A8", head)
-        self.assertEqual(live.KINDS["unresolved"]["ansi"], 216)
+        self.assertIn(":xmark.octagon.fill:", head)                    # unresolved is the code axis: ✗, red
+        self.assertIn(f"sfcolor2={live.CODE['blocked']['hex']}", head)
+        self.assertEqual(live.KINDS["unresolved"]["icon"], "✗")
         self.assertEqual(live.KINDS["resolved"]["label"], "Issues resolved")
 
     def test_outcome_wording(self):
@@ -415,18 +416,17 @@ class Display(unittest.TestCase):
         self.assertEqual(o(action="block", blocking=3, prior=3, round=2), "✗ Changes requested: 3 issues still open after fixes (round 2/2)")
         self.assertEqual(o(prior=1, advisory=2), "✓ Issues resolved: all 1 fixed and re-checked, 2 minor notes")
         self.assertEqual(o(reviewers=[], reason="review limit reached (30 per hour)", prior=2),
-                         "⚠ Not reviewed: review limit reached (30 per hour) · 2 earlier issues not re-checked")
-        self.assertEqual(o(reviewers=[], confirm=True, blocking=2, prior=2), "⚠ Unresolved: 2 issues still open after 2 fix rounds")
+                         "■ Not reviewed: review limit reached (30 per hour) · 2 earlier issues not re-checked")
+        self.assertEqual(o(reviewers=[], confirm=True, blocking=2, prior=2), "✗ Unresolved: 2 issues still open after 2 fix rounds")
         self.assertEqual(o(reviewers=[], reason="reverted", prior=2), "✓ Issues resolved: changes reverted")
 
     def test_unreviewed_and_reverted_runs_are_not_counted_as_reviews(self):
         live.record_run(self.run_rec(reviewers=[], reason="reverted"))
         live.record_run(self.run_rec(reviewers=[], reason="no reviewers configured"))
-        self.assertIn("0 reviews today", live.segment("claude", "s"))
         self.assertIn("Reviews today: 0", live.render_watch())
-        self.assertTrue(live.render_swiftbar().startswith(":person.2.fill: :exclamationmark.circle.fill: 0 | "))
+        self.assertTrue(live.render_swiftbar().startswith(":person.2.fill: :xmark.square.fill: 0 | "))
         live.record_run(self.run_rec())
-        self.assertIn("1 review today", live.segment("claude", "s"))
+        self.assertIn("Reviews today: 1", live.render_watch())
 
 
 class Digest(unittest.TestCase):

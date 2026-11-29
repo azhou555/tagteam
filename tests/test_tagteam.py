@@ -259,6 +259,9 @@ class Runner(unittest.TestCase):
             self.assertIn(s, p)
 
 
+CODEX = {"transcript_path": "/Users/u/.codex/sessions/x.jsonl"}   # a Codex payload: Claude's shape, its own transcript
+
+
 class EndToEnd(HookRig, unittest.TestCase):
     """Real hook flow through cli.hook with the reviewer CLIs stubbed."""
 
@@ -356,7 +359,8 @@ class EndToEnd(HookRig, unittest.TestCase):
         pathlib.Path(self.repo, "feature.py").write_text("def f(x):\n    return x[0] if x else None\n" * 4)
         with mock.patch.object(runner, "run_all", self.fake_run_all({})):
             out = self.run_hook("claude", "x", self.claude("Stop", stop_hook_active=True, last_assistant_message="fixed"))
-        self.assertTrue(out["systemMessage"].startswith("[tagteam] ✓ Issues resolved: all 1 fixed and re-checked"), out)
+        self.assertEqual(out, {})                            # a pass is silent; the status line shows ✓
+        self.assertEqual(live.segment("claude", "sess1"), "tagteam ✓")
         prompt = next(iter(self.calls[1].values()))
         self.assertIn("Round 2", prompt)
         self.assertIn("fixed", prompt)
@@ -416,8 +420,8 @@ class EndToEnd(HookRig, unittest.TestCase):
         self.assertEqual(live.active(), [])
         last = state.read_jsonl(state.path("runs.jsonl"))[-1]
         self.assertEqual((last["author"], last["session_id"], last["action"]), ("claude", "sess1", "allow"))
-        self.assertIn("reviewed 20 changed lines", out["systemMessage"])
-        self.assertTrue(live.segment("claude", "sess1").startswith("tagteam ✓ Review passed: no issues found · just now · "))
+        self.assertEqual(out, {})
+        self.assertEqual(live.segment("claude", "sess1"), "tagteam ✓")
 
     def test_git_activity_reaches_prompt_but_never_triggers_review(self):
         self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="commit it"))
@@ -435,24 +439,23 @@ class EndToEnd(HookRig, unittest.TestCase):
 
     def test_turn_end_allow_carries_notice(self):
         health.save({"reviewers": {"copilot": {"status": "needs_you", "reason": "not logged in → copilot login"}}})
-        notice = "⚠ copilot: not logged in → copilot login"
+        notice = "▲ copilot: not logged in → copilot login"
         outs = []
-        for sid in ("a", "b"):
-            self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="add feature", session_id=sid))
+        for sid in ("a", "b"):                           # Codex: no status line, so a pass has a line to ride on
+            self.run_hook("codex", "x", self.claude("UserPromptSubmit", prompt="add feature", session_id=sid, **CODEX))
             pathlib.Path(self.repo, f"f{sid}.py").write_text("x = 1\n" * 20)
             with mock.patch.object(runner, "run_all", self.fake_run_all({})):
-                outs.append(self.run_hook("claude", "x", self.claude("Stop", last_assistant_message="done",
-                                                                     session_id=sid)).get("systemMessage", ""))
-        self.assertTrue(outs[0].endswith(" · " + notice), outs[0])
-        self.assertNotIn("⚠", outs[1])
+                outs.append(self.run_hook("codex", "x", self.claude("Stop", last_assistant_message="done", **CODEX,
+                                                                    session_id=sid)).get("systemMessage", ""))
+        self.assertEqual(outs, ["[tagteam] ✓ passed · " + notice, "[tagteam] ✓ passed"])
 
     def test_a_failing_notice_keeps_the_verdict_message(self):
-        self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="add feature"))
+        self.run_hook("codex", "x", self.claude("UserPromptSubmit", prompt="add feature", **CODEX))
         pathlib.Path(self.repo, "f.py").write_text("x = 1\n" * 20)
         with mock.patch.object(runner, "run_all", self.fake_run_all({})), \
                 mock.patch.object(health, "notice", side_effect=OSError("disk")):
-            out = self.run_hook("claude", "x", self.claude("Stop", last_assistant_message="done"))
-        self.assertIn("tagteam", out.get("systemMessage", ""))
+            out = self.run_hook("codex", "x", self.claude("Stop", last_assistant_message="done", **CODEX))
+        self.assertEqual(out.get("systemMessage"), "[tagteam] ✓ passed")
         self.assertNotIn("hook error", state.path("tagteam.log").read_text())
 
     def test_copilot_allow_stays_silent(self):
@@ -667,13 +670,10 @@ class Live(unittest.TestCase):
     NEED = {"reviewers": {"copilot": {"status": "needs_you", "reason": "not logged in → copilot login"},
                           "agy": {"status": "demoted", "reason": "most recent calls failed", "next_probe": 1e9}}}
 
-    def test_statusline_shows_needs_you_and_is_silent_when_healthy(self):
-        self.assertNotIn("⚠", live.segment("claude", "s"))
-        health.save({"reviewers": {"copilot": {"status": "demoted", "reason": "x"}}})
-        self.assertNotIn("⚠", live.segment("claude", "s"))
+    def test_statusline_leaves_maintenance_to_the_menu_bar(self):
         health.save(self.NEED)
-        self.assertIn("⚠ copilot: not logged in → copilot login", live.segment("claude", "s"))
-        self.assertNotIn("agy:", live.segment("claude", "s"))
+        live.note_error()
+        self.assertEqual(live.segment("claude", "s"), "tagteam ✓")
 
     def test_swiftbar_title_flags_and_health_block(self):
         self.assertNotIn("⚠", live.render_swiftbar().splitlines()[0])
@@ -703,11 +703,9 @@ class Live(unittest.TestCase):
             update("copilot", {"ok": True, "duration": 11})
             [r] = live.active()
             self.assertEqual(r["reviewers"]["copilot"], {"state": "done", "secs": 11})
-            seg = live.segment("claude", "s")
-            self.assertIn("tagteam ⟳ Reviewing changes, round 1/2", seg)
-            self.assertIn("copilot ✓ 11s", seg)
-            self.assertIn("agy …", seg)
-            self.assertEqual(live.segment("claude", "other").count("+1 running elsewhere"), 1)
+            self.assertEqual(live.segment("claude", "s"), "tagteam ⟳")
+            self.assertIn("copilot ✓ 11s", live.render_watch())
+            self.assertEqual(live.segment("claude", "other"), "tagteam ✓")     # another session's review isn't this one's
         self.assertEqual(live.active(), [])
         with self.assertRaises(RuntimeError), live.tracking(self.rec("r2")):
             raise RuntimeError("boom")
@@ -744,9 +742,8 @@ class Live(unittest.TestCase):
         [run] = state.read_jsonl(state.path("runs.jsonl"))
         self.assertEqual((run["run_id"], run["reason"], run["reviewers"], run["prior"]), ("dead", "interrupted", ["copilot", "agy"], 2))
         self.assertEqual(list(live._active_dir().glob("*")), [])
-        self.assertTrue(live.segment("claude", "s").startswith(
-            "tagteam ⚠ Review interrupted: stopped before reviewers finished · 2 earlier issues not re-checked · "))
-        self.assertIn("⚠ Review interrupted", live.render_watch())
+        self.assertEqual(live.segment("claude", "s"), "tagteam ■ not reviewed")
+        self.assertIn("■ Review interrupted", live.render_watch())
         self.assertIn(f"Review interrupted: stopped before reviewers finished · 2 earlier issues not re-checked · blocking "
                       f"| color={live.KINDS['interrupted']['hex']}", live.render_swiftbar())
 
@@ -756,7 +753,7 @@ class Live(unittest.TestCase):
         subprocess.run([sys.executable, "-c", code, str(ROOT), repr(self.rec("dead"))])
         live.record_run(self.done_run())
         self.assertEqual([r["run_id"] for r in state.read_jsonl(state.path("runs.jsonl"))], ["dead", "x"])
-        self.assertTrue(live.segment("claude", "s").startswith("tagteam ✓ Review passed: no issues found · "))
+        self.assertEqual(live.segment("claude", "s"), "tagteam ✓")
 
     def test_concurrent_finishes_are_all_counted(self):
         code = ("import sys, time; sys.path.insert(0, sys.argv[1]); from tagteam import live; "
@@ -768,32 +765,42 @@ class Live(unittest.TestCase):
             pr.wait()
         self.assertEqual(len(state.read_jsonl(state.path("runs.jsonl"))), 12)
         s = state.read_json(state.path("status.json"))
-        self.assertEqual((s["today"], len(s["sessions"])), (12, 12))
+        self.assertEqual(len(s["sessions"]), 12)
+
+    def open(self, *gates):
+        state.write_json(state.path("sessions", "claude-s.json"), {"prior": [{"gate": g} for g in gates]})
 
     def test_idle_segments(self):
-        self.assertEqual(live.segment("claude", "s"), "tagteam no review yet this session · 0 reviews today")
+        self.assertEqual(live.segment("claude", "s"), "tagteam ✓")
         live.record_run(self.done_run(advisory=2))
-        self.assertEqual(live.segment("claude", "s"),
-                         "tagteam ✓ Review passed: no blocking issues, 2 minor notes · just now · 1 review today")
+        live.note_error()                                    # maintenance never reaches the status line
+        self.assertEqual(live.segment("claude", "s"), "tagteam ✓")
         live.record_run(self.done_run(action="block", blocking=2))
-        live.note_error()
-        self.assertEqual(live.segment("claude", "s"), "tagteam ✗ Changes requested: 2 issues to fix (round 1/2) · "
-                                                      "just now · 2 reviews today · ⚠ 1 hook error (24h)")
+        self.open("block", "block")
+        self.assertEqual(live.segment("claude", "s"), "tagteam ✗ 2 open")
         live.record_run(self.done_run(failed=["copilot"]))
-        self.assertIn("⚠ Review failed: every reviewer errored or timed out", live.segment("claude", "s"))
-        live.record_run(self.done_run(reviewers=[]))
-        self.assertIn("⚠ Not reviewed: no reviewer had quota available", live.segment("claude", "s"))
-        self.assertEqual(live.segment("claude", "never-reviewed"),
-                         "tagteam no review yet this session · 3 reviews today · ⚠ 1 hook error (24h)")
+        self.assertEqual(live.segment("claude", "s"), "tagteam ■ not reviewed │ ✗ 2 open")
+        self.open("advise")
+        live.record_run(self.done_run(reviewers=["copilot", "agy"], failed=["agy"], suggestions=1))
+        self.assertEqual(live.segment("claude", "s"), "tagteam ▲ partly reviewed │ ● 1")
+        live.record_run(self.done_run(assignments=[
+            {"kind": "code", "lens": "correctness", "reviewer": "copilot", "outcome": "ok"},
+            {"kind": "code", "lens": "tests", "reviewer": "agy", "outcome": "timeout", "seconds": 240}]))
+        self.assertEqual(live.segment("claude", "s"), "tagteam ▲ code/tests not reviewed │ ● 1")
+        live.record_run(self.done_run(confirm=True, blocking=1))
+        self.open("advise")                                  # the confirm round left one open, as a suggestion
+        self.assertEqual(live.segment("claude", "s"), "tagteam ✗ 1 open")
+        self.assertEqual(live.segment("claude", "never-reviewed"), "tagteam ✓")
 
     def test_colored_segment_uses_sage_brand_and_pastel_text(self):
-        live.record_run(self.done_run(action="block", blocking=1))
+        live.record_run(self.done_run(action="block", blocking=1, failed=["copilot"]))
+        self.open("block")
         seg = live.segment("claude", "s", color=True)
         self.assertTrue(seg.startswith("\x1b[38;5;108mtagteam\x1b[0m "), seg)
-        self.assertIn("\x1b[38;5;217m✗ Changes requested: 1 issue to fix (round 1/2)\x1b[0m", seg)
+        self.assertIn("\x1b[38;5;210m■ not reviewed\x1b[0m │ \x1b[38;5;217m✗ 1 open\x1b[0m", seg)
         self.assertNotIn("48;5", seg)                                        # no background blocks
         with live.tracking(self.rec()):
-            self.assertIn("\x1b[38;5;223m⟳ Reviewing changes, round 1/2\x1b[0m", live.segment("claude", "s", color=True))
+            self.assertIn("\x1b[38;5;223m⟳\x1b[0m", live.segment("claude", "s", color=True))
 
     def test_swiftbar_states(self):
         self.assertTrue(live.render_swiftbar().startswith(
@@ -813,12 +820,6 @@ class Live(unittest.TestCase):
         self.assertTrue(head.startswith(":person.2.fill: :arrow.triangle.2.circlepath: 0s"), head)
         self.assertIn(f"sfcolor2={live.KINDS['running']['hex']}", head)
 
-    def test_yesterday_does_not_count_today(self):
-        live.record_run(self.done_run(ts=time.time() - 2 * 86400), now=time.time() - 2 * 86400)
-        self.assertIn("0 reviews today", live.segment("claude", "s"))
-        live.record_run(self.done_run(ts=time.time() - 86400))      # started yesterday, finished now
-        self.assertIn("1 review today", live.segment("claude", "s"))
-
     def test_backfill_of_older_days_reads_as_zero_today(self):
         with mock.patch.object(state, "STATE", pathlib.Path(tempfile.mkdtemp())):
             for name in ("20200101T120000-aaaa", "20200102T120000-bbbb"):
@@ -826,9 +827,7 @@ class Live(unittest.TestCase):
                                  {"author": "claude", "session_id": "s", "assignments": {"copilot": []}})
                 state.write_json(state.path("runs", name, "verdict.json"), {"action": "block", "blocking": [{}]})
             self.assertEqual(live.backfill(), 2)
-            self.assertEqual(state.read_json(state.path("status.json"))["day"], "2020-01-02")   # stored day is old
-            self.assertRegex(live.segment("claude", "s"),
-                             r"^tagteam ✗ Changes requested: 1 issue to fix · \d+d ago · 0 reviews today$")
+            self.assertIn("Reviews today: 0", live.render_watch())
             self.assertEqual(live.backfill(), 0)                                               # once only
 
     def test_watch_render(self):
@@ -845,7 +844,7 @@ class Live(unittest.TestCase):
         live.record_run(self.done_run(session_id="abc"))
         r = subprocess.run([sys.executable, "-m", "tagteam.live"], input=json.dumps({"session_id": "abc"}),
                            capture_output=True, text=True, cwd=ROOT, env={**os.environ, "NO_COLOR": "1"})
-        self.assertEqual(r.stdout.strip(), "tagteam ✓ Review passed: no issues found · just now · 1 review today")
+        self.assertEqual(r.stdout.strip(), "tagteam ✓")
         r = subprocess.run([sys.executable, "-m", "tagteam.live", "swiftbar"], capture_output=True, text=True,
                            cwd=ROOT)
         self.assertTrue(r.stdout.startswith(":person.2.fill: :checkmark.seal.fill: 1 | "), r.stdout)

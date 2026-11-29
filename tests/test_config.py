@@ -244,7 +244,7 @@ class HookFailsOpen(ConfigCase):
             config.load()
         with mock.patch.object(runner, "run_all") as run_all:
             out = self.run_hook("Stop", stop_hook_active=False)
-        self.assertEqual(out, {"systemMessage": "[tagteam] ⚠ Not reviewed: config error, see tagteam.log"})
+        self.assertEqual(out, {"systemMessage": "[tagteam] ■ not reviewed: config error, see tagteam.log"})
         run_all.assert_not_called()
         self.assertIn("config error, not reviewing", self.log_msgs())
 
@@ -255,7 +255,7 @@ class HookFailsOpen(ConfigCase):
         self.user("[review]\nper_change = 3\n")
         with mock.patch.object(runner, "run_all") as run_all:
             out = self.run_hook("Stop", stop_hook_active=False)
-        self.assertEqual(out, {"systemMessage": "[tagteam] ⚠ Not reviewed: config error, see tagteam.log"})
+        self.assertEqual(out, {"systemMessage": "[tagteam] ■ not reviewed: config error, see tagteam.log"})
         run_all.assert_not_called()
 
 

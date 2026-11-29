@@ -11,10 +11,9 @@ import time
 import traceback
 import uuid
 
-from . import changes, classify, ledger, limits, live, quota, router, runner, sandbox, state, verdict
+from . import changes, classify, health, ledger, limits, live, quota, router, runner, sandbox, state, verdict
 from .adapters import MARKER, HookEvent
 
-BACKGROUND = f"{MARKER} ⟳ Reviewing in the background; results appear in the status line"
 BACKGROUND_NEXT = f"{MARKER} ⟳ Reviewing in the background; the result shows at your next prompt (live: tagteam " \
                   "watch)"
 
@@ -157,13 +156,13 @@ def _unsandbox(result, work):
                 f[k] = swap_root(f[k], root, "")
 
 
-def completion(run, lines_changed):
-    """One line for the user when a review lets the turn through."""
-    done = [r for r in run["reviewers"] if r not in run["failed"]]
-    msg = f"{MARKER} {live.summary(run)}"
-    if done:
-        msg += f" · {', '.join(done)} reviewed {lines_changed} changed lines in {run['duration']:.0f}s"
-    return msg + (f" · unavailable: {', '.join(run['failed'])}" if run["failed"] else "")
+def completion(run):
+    """The user's line when a review lets the turn through. With a status line (Claude Code) only a turn problem
+    is worth one; elsewhere the result is too: `[tagteam] ✓ passed`."""
+    parts = [health.line(p) for p in health.problems(run, maintenance=False)]
+    if not _has_status_line(run["author"]):
+        parts += [r] if (r := live.result(run)) else []
+    return f"{MARKER} " + " │ ".join(parts) if parts else None
 
 
 STATE_ERROR = limits.STATE_ERROR
@@ -212,7 +211,7 @@ def review(ev, cfg, s, artifacts, round_no, run_tag, lock, confirm=False, rebutt
         state.log("session lock failed, not reviewing", author=ev.agent, session=ev.session_id)
         run = _run_record(ev, cfg, s, run_tag, round_no, confirm, reason=STATE_ERROR, mode=mode)
         live.record_run(run)
-        return "allow", completion(run, 0), None, None, None
+        return "allow", completion(run), None, None, None
     paths = {a["path"] for a in artifacts}           # a suggestion is re-checked only with its own file
     kept = [f for f in verdict.gated(s.get("prior") or [], "advise") if f["file"] not in paths]
     action, msg, run_dir, open_issues, owed = _review(
@@ -252,7 +251,7 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
                               suggestions=len(verdict.gated(seen["blocking"], "advise")))
             live.record_run(run)
             if final:
-                return "allow", completion(run, 0), None, seen["blocking"], []
+                return "allow", completion(run), None, seen["blocking"], []
             return "block", seen["message"], None, seen["blocking"], []
         return "allow", None, None, [], []
     unreadable = [f for f, v in (("disabled.json", limits.disabled()), ("cooldowns.json", quota.cooldowns())) if v is None]
@@ -290,11 +289,10 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
     state.write_json(run_dir / "request.json", request)
     if reason:
         run["reason"] = reason
-    lines_changed = sum(a["lines_changed"] for a in artifacts)
     if not plan:
         state.log("not reviewed", run_id=run_id, reason=reason, headroom=hm)
         live.record_run(run)
-        return "allow", completion(run, lines_changed), run_dir, None, []
+        return "allow", completion(run), run_dir, None, []
     repo = s.get("repo")
     if pinned:                                       # only shared git config/hooks are still the reviewers' to break
         before, git_activity = pinned
@@ -313,7 +311,7 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
             state.log("not reviewing", run_id=run_id, reason=skip, setup_s=round(setup, 1))
             run.update(reviewers=[], reason=skip)
             live.record_run(run)
-            return "allow", completion(run, lines_changed), run_dir, None, []
+            return "allow", completion(run), run_dir, None, []
         deadline = rv["deadline_s"] - setup
         def ask(r):                                  # intent, replies and findings may quote the real path
             p = runner.build_prompt(r, ev.agent, works[r], s.get("prompt", ""), plan[r], rv["max_diff_chars"],
@@ -371,11 +369,6 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
         state.log("repo changed during review", run_id=run_id, blamed=list(guilty), tree=seen["repo"]["tree"][:50],
                   refs=seen["repo"]["refs"], config=seen["repo"]["config"], outside=seen["outside"])
         run["real_repo_changed"] = changed
-    warn = ""
-    if guilty:
-        warn += f" · ⚠ disabled {', '.join(guilty)}: wrote outside read-only (tagteam doctor --clear)"
-    if changed:
-        warn += " · ⚠ your repo changed during review (see tagteam.log)"
     with state.locked("history"):                    # spend counts whether or not the run stops
         for r, (meta, _) in outcomes.items():
             state.append_jsonl(state.path("history.jsonl"),
@@ -388,13 +381,12 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
                   tree=seen["repo"]["tree"][:50], outside=seen["outside"], in_a_row=in_a_row)
         run.update(reason=stopped, stopped_reviewers=run["reviewers"], reviewers=[],
                    duration=round(time.time() - now, 1))
+        if in_a_row >= STOPS_TO_ESCALATE:
+            run["stops_in_a_row"] = in_a_row
         live.record_run(run)
         if run_tag == "turn":                        # the change stays unreviewed: the next turn covers it
             _write_back(_session_file(ev), s.get("turn_id"), lambda cur: cur.update(hold=True), lambda cur: _reopen(cur, s))
-        if in_a_row >= STOPS_TO_ESCALATE:
-            warn += (f" · ⚠ {in_a_row} reviews in a row stopped in this repo by git config or hook changes:"
-                     " check `git config --list --show-origin` and .git/hooks")
-        return "allow", completion(run, lines_changed) + warn, None, None, None
+        return "allow", completion(run), None, None, None
     results = {r: res for r, (_, res) in outcomes.items()}
     for r, res in results.items():
         if res and works[r] != (repo or ev.cwd):
@@ -419,7 +411,7 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
     unchecked = [f for f in s.get("prior") or [] if not _rechecked(f, covered, full)
                  and not any(verdict.same(f, i) for i in issues)]
     open_issues = issues + unchecked if covered else None
-    return action, (msg if action == "block" else completion(run, lines_changed)) + warn, run_dir, open_issues, owed
+    return action, msg if action == "block" else completion(run), run_dir, open_issues, owed
 
 
 def _attribute(findings, tasks):
@@ -519,7 +511,7 @@ def _still_running(ev, cfg):
     run = _run_record(ev, cfg, s, "turn", s["round"] + 1, False, reason=STILL_RUNNING)
     live.record_run(run)
     _write_back(sf, s.get("turn_id"), lambda cur: cur.update(hold=True))
-    return {"action": "allow", "message": completion(run, 0)}
+    return {"action": "allow", "message": completion(run)}
 
 
 def _turn_end(ev, cfg, lock, fd):
@@ -585,7 +577,7 @@ def _turn_end(ev, cfg, lock, fd):
                                   owned)):
         if confirm:
             _write_back(sf, s.get("turn_id"), lambda cur: cur.update(round=round_no))
-        return {"action": "allow", "message": BACKGROUND if _has_status_line(ev.agent) else BACKGROUND_NEXT}
+        return {"action": "allow", "message": None if _has_status_line(ev.agent) else BACKGROUND_NEXT}
     action, msg, run_dir, open_issues, owed = review(ev, cfg, s, artifacts, round_no, "turn", lock, confirm, rebuttal,
                                                      started, mode, owned=owned)
     if run_dir is None and action == "allow" and not open_issues:   # no round spent: diff already passed, or a state-error notice
@@ -762,7 +754,7 @@ def _reverted(ev, cfg, s, sf, round_no, head, head_ts):
     _write_back(sf, s.get("turn_id"), lambda cur: (cur.update(      # not a round: a redo hits the blocked digest, which counts
         prior=[], reverted_prior=cur.get("prior") or cur.get("reverted_prior") or []), _advance(cur, head, head_ts, [])))
     state.log("changes reverted; open issues resolved without a review", author=ev.agent, round=round_no)
-    return {"action": "allow", "message": completion(run, 0)}
+    return {"action": "allow", "message": completion(run)}
 
 
 def plan_gate(ev, cfg):

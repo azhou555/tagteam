@@ -113,7 +113,7 @@ class Shadow(Session, unittest.TestCase):
         self.rig(use_toml(["copilot", "agy"]) + "[ledger]\nattribute = false\n", attribute=True)
         off = self.turn_outputs("s-off")
         self.assertEqual(on, off)
-        self.assertIn('"systemMessage"', on[-1])                     # a review ran and reported
+        self.assertTrue(state.read_jsonl(state.path("runs.jsonl"))[-1]["reviewers"])   # a review ran
         self.assertEqual(len(state.read_jsonl(state.path("shadow.jsonl"))), 1)
         self.assertFalse(state.path("ledger", "claude-s-off.json").exists())
 
@@ -222,7 +222,7 @@ class Attribution(Session, unittest.TestCase):
         self.prompt()
         self.write(self.p("theirs.py"), FEATURE, sid="other", call="toolu_other")
         out = self.stop_with({"copilot": BLOCKER("theirs.py")})
-        self.assertEqual(out, {"systemMessage": core.BACKGROUND})
+        self.assertEqual(out, {})
         run = self.last_run()
         self.assertEqual((run["mode"], run["action"], run["blocking"], run["suggestions"]), ("advise", "allow", 0, 1))
         verdict = state.read_json(state.path("runs", run["run_id"], "verdict.json"))
@@ -248,7 +248,7 @@ class Attribution(Session, unittest.TestCase):
         self.prompt()
         self.write(self.p("f.py"), FEATURE)
         pathlib.Path(self.p("f.py")).write_text(FEATURE + "x = 1\n")
-        self.assertEqual(self.stop_with({"copilot": BLOCKER("f.py")}), {"systemMessage": core.BACKGROUND})
+        self.assertEqual(self.stop_with({"copilot": BLOCKER("f.py")}), {})
         self.assertEqual(self.shadow()["unattributed"], [self.p("f.py")])
 
     def test_parallel_subagents_writing_one_file_still_own_it(self):
@@ -294,7 +294,7 @@ class Attribution(Session, unittest.TestCase):
         self.run_detached = False
         self.prompt()
         self.write(self.p("bg.py"), FEATURE)
-        self.assertEqual(self.stop_with({}), {"systemMessage": core.BACKGROUND})
+        self.assertEqual(self.stop_with({}), {})
         self.prompt()                                    # own calls since the baseline: this turn keeps it
         with mock.patch.object(runner, "run_all", self.fake_run_all({})):
             core.background(self.detached[0])
@@ -336,7 +336,7 @@ class Attribution(Session, unittest.TestCase):
         def other_writes():
             self.write(self.p("theirs.py"), FEATURE, sid="other", call="toolu_other")
         self.tool("Bash", {"command": "sleep 1"}, other_writes, call="bash1")
-        self.assertEqual(self.stop_with({"copilot": BLOCKER("theirs.py")}), {"systemMessage": core.BACKGROUND})
+        self.assertEqual(self.stop_with({"copilot": BLOCKER("theirs.py")}), {})
         self.assertEqual(self.shadow()["foreign"], [self.p("theirs.py")])
 
     def worktree_blocked(self):
@@ -376,7 +376,7 @@ class Attribution(Session, unittest.TestCase):
             self.write(os.path.join(wt, "theirs.py"), FEATURE, sid="other", call="toolu_other", cwd=wt)
         self.tool("Bash", {"command": "sleep 1"}, other_writes, call="bash1", cwd=wt, agent_id="a1")
         self.assertEqual(self.stop_with({"copilot": BLOCKER(".claude/worktrees/x/theirs.py")}),
-                         {"systemMessage": core.BACKGROUND})
+                         {})
 
     def test_a_fix_round_with_only_another_writers_change_keeps_the_open_blocker(self):
         self.prompt()
