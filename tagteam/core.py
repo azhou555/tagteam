@@ -414,6 +414,13 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
     owed = sorted([f"{a['kind']}/{a['lens']}", art["path"]] for a in run["assignments"]
                   if a["reviewer"] and (a["kind"], a["lens"]) not in covered for art in groups[a["kind"]])
     action, issues, advisory = verdict.decide(results, cfg, round_no, mode, s.get("prior") or [], owned)
+    pairs = {(f"{k}/{lens}", a["path"]) for k, lens in covered for a in groups[k]}
+    reviewed = {os.path.normpath(a["path"]) for a in annotated}
+    if covered:                                      # what nobody re-checked stays open, and a blocker still blocks
+        issues += [f for f in s.get("prior") or [] if not _rechecked(f, pairs, reviewed, full)
+                   and not any(verdict.same(f, i) for i in issues)]
+        if verdict.gated(issues) and round_no <= cfg["limits"]["max_rounds_per_turn"]:
+            action = "block"
     msg = verdict.message(plan, issues, advisory, round_no, cfg["limits"]["max_rounds_per_turn"], failed)
     if full:                                         # a partial verdict must not suppress the missing review
         limits.remember(key, dig, action, issues, msg, s.get("turn_id"))
@@ -423,9 +430,7 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
     run.update(action=action, blocking=len(blocking), suggestions=len(suggestions), advisory=len(advisory),
                failed=failed, duration=round(time.time() - now, 1))
     live.record_run(run)
-    unchecked = [f for f in s.get("prior") or [] if not _rechecked(f, covered, full)
-                 and not any(verdict.same(f, i) for i in issues)]
-    open_issues = issues + unchecked if covered else None
+    open_issues = issues if covered else None
     return action, msg if action == "block" else completion(run), run_dir, open_issues, owed
 
 
@@ -459,11 +464,15 @@ def _coverage(assignments, outcomes, subs):
     return {(a["kind"], a["lens"]) for a in assignments if a.get("outcome") == "ok" or a.get("covered_by")}
 
 
-def _rechecked(f, covered, full):
-    """A verdict closes an open finding only if a slot that raised it was covered this run; one with no slot
-    (legacy, or on no reviewed file) only by a fully covered verdict."""
-    pairs = f.get("pairs")
-    return full if not pairs else any(tuple(slot.split("/", 1)) in covered for slot, _ in pairs)
+def _rechecked(f, covered, reviewed, full):
+    """A verdict closes an open finding when one of its [slot, path] pairs was covered this run. A finding on a
+    file this run didn't review stays open: an unrelated diff never re-checks it. A fileless one closes on any fully
+    covered verdict, a legacy one (a file, no pairs) on a fully covered verdict that reviewed its file."""
+    if any(tuple(p) in covered for p in f.get("pairs") or []):
+        return True
+    if not f.get("file"):
+        return full
+    return full and not f.get("pairs") and os.path.normpath(f["file"]) in reviewed
 
 
 def _reopen(cur, s):
