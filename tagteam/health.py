@@ -2,6 +2,7 @@
 
 `problems()` is the one place tagteam's own health is judged; every surface renders what it returns."""
 import collections
+import math
 import time
 
 from . import state
@@ -189,7 +190,7 @@ def _maintenance(now):
         if off and name in off:
             add(name, "disabled: wrote outside read-only", "tagteam doctor --clear")
         elif cooling and cooling.get(name, 0) > now:
-            add(name, f"paused {int((cooling[name] - now) // 60) + 1} more min after failures",
+            add(name, f"paused {math.ceil((cooling[name] - now) / 60)} more min after failures",
                 "tagteam doctor --clear")
     for name, h in harnesses.ALL.items():
         if h.hook_trust and doctor.hook_entries(h.hooks_path()):

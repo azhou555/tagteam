@@ -549,7 +549,7 @@ def _finding_rows(f, label, depth):
     sub = "--" * (depth + 1)
     head = f"[{f.get('severity')}] {_loc(f)}: {f.get('claim')}"
     rows = [_sb(("--" * depth) + (head[:100] + "…" if len(head) > 100 else head) + f"  ({label})",
-                color=KINDS[{"block": "blocked", "advise": "suggestions"}.get(f.get("gate"), "passed")]["hex"])]
+                color={"block": CODE["blocked"]["hex"], "advise": CODE["suggestions"]["hex"]}.get(f.get("gate"), "gray"))]
     for name, text in (("Where", _loc(f)), ("Claim", f.get("claim")), ("Evidence", f.get("evidence")),
                        ("Fix", f.get("suggested_fix")), ("Reviewers", ", ".join(f.get("reviewers") or []))):
         for i, part in enumerate(textwrap.wrap(str(text or ""), 100)):
