@@ -117,8 +117,9 @@ blocking = { small = false, large = true, high_risk = true, docs = true }   # th
   opened or newly demoted one is sent whole again. Copilot and agy can't take added context at that point, so there the suggestions show only
   in the status line and the menu bar. A suggestion stays open until a later review re-checks its file and no
   longer raises it, its file is deleted or ignored by git, or you decline it:
-  `tagteam dismiss tagteam/sandbox.py:59 --reason "git itself fails in that layout"`. Reviewers see the reason
-  and don't raise it again as a suggestion. A blocker can't be dismissed; say why in your reply instead.
+  `tagteam dismiss tagteam/sandbox.py:59 --reason "git itself fails in that layout"` (add the `--session` the
+  suggestion list shows when several sessions have it open). Reviewers see the reason and a repeat stays closed
+  unless it comes back as a blocker. A blocker can't be dismissed; say why in your reply instead.
   Codex has no status line tagteam can use, so there the turn ends with `the result shows at your next
 prompt (live: tagteam watch)`, and your next prompt shows the result once as `↳ Hook · [tagteam] …`
   (a blocker instead stops the next turn, as above).

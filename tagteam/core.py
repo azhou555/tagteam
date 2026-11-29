@@ -86,7 +86,8 @@ def turn_start(ev, cfg):
             "sent": sorted({verdict.key(f) for f in advise}),
         })
     if advise:
-        return {"action": "context", "notice": notice, "message": verdict.suggestions(advise, sent)}
+        return {"action": "context", "notice": notice,
+                "message": verdict.suggestions(advise, sent, _session_file(ev).stem)}
     return {"action": "allow", "message": notice} if notice else None
 
 
@@ -406,6 +407,9 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
             _write_back(_session_file(ev), s.get("turn_id"), lambda cur: cur.update(hold=True), lambda cur: _reopen(cur, s))
         return "allow", completion(run), None, None, None
     results = {r: res for r, (_, res) in outcomes.items()}
+    for res in results.values():                     # a declined suggestion comes back only as a real blocker
+        if res:
+            res["findings"] = _declined(res["findings"], s.get("dismissed"))
     for r, res in results.items():
         if res and works[r] != (repo or ev.cwd):
             _unsandbox(res, works[r])
@@ -418,12 +422,12 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
                   if a["reviewer"] and (a["kind"], a["lens"]) not in covered for art in groups[a["kind"]])
     pairs = {(f"{k}/{lens}", a["path"]) for k, lens in covered for a in groups[k]}
     earlier = [p for p in s.get("uncovered") or [] if any(a["path"] == p[1] for a in groups.get(p[0].split("/")[0], []))]
-    if any(tuple(p) in pairs for p in earlier):     # the retry got through some of what was owed: what a short
-        owed = sorted({tuple(p) for p in owed} | {tuple(p) for p in earlier if tuple(p) not in pairs})   # pool left
-        owed = [list(p) for p in owed]              # stays owed; a retry that got nowhere drops it (▲, not a hold)
+    before = {tuple(p) for p in earlier}
+    if any(p in pairs for p in before):              # the retry got through some of what was owed: what a short
+        owed = [list(p) for p in sorted({tuple(p) for p in owed} | (before - pairs))]   # pool left stays owed
+    else:                                            # a retry that got nowhere drops it (▲, not an endless hold)
+        owed = [p for p in owed if tuple(p) not in before]
     action, issues, advisory = verdict.decide(results, cfg, round_no, mode, s.get("prior") or [], owned)
-    declined = s.get("dismissed") or []
-    issues = [i for i in issues if verdict.gated([i]) or not any(verdict.same(i, d) for d in declined)]
     reviewed = {os.path.normpath(a["path"]) for a in annotated}
     if covered:                                      # what nobody re-checked stays open, and a blocker still blocks
         for f in s.get("prior") or []:
@@ -495,33 +499,37 @@ def _gone(f, repo):
     if not f.get("file") or not repo:
         return False
     path = f["file"] if os.path.isabs(f["file"]) else os.path.join(repo, f["file"])
-    return not os.path.exists(path) or subprocess.run(["git", "-C", repo, "check-ignore", "-q", path],
-                                                      capture_output=True).returncode == 0
+    if not os.path.exists(path):
+        return True
+    owner = changes.repo_root(os.path.dirname(path)) or repo     # a nested worktree judges its own files
+    return subprocess.run(["git", "-C", owner, "check-ignore", "-q", path], capture_output=True).returncode == 0
 
 
-def dismiss(repo, where, reason):
+def dismiss(repo, where, reason, session=None):
     """The author declines an open suggestion at `where` (file:line, as listed) with a reason: it leaves the open
     list, reviewers see the reason, and a later review raising it again as a suggestion doesn't reopen it."""
     if not reason.strip():
         raise ValueError("a reason is required: reviewers read it")
-    files = sorted(state.path("sessions").glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-    for sf in files:
-        with state.locked(sf.stem):
-            s = state.read_json(sf) or {}
-            if s.get("repo") != repo:
-                continue
-            hit = [f for f in verdict.gated(s.get("prior") or [], "advise") if verdict.loc(f) == where]
-            if not hit:
-                blocked = [f for f in verdict.gated(s.get("prior") or []) if verdict.loc(f) == where]
-                if blocked:
-                    raise ValueError(f"{where} is blocking: argue it in your reply instead; reviewers read it")
-                continue
-            s["prior"] = [f for f in s["prior"] if f not in hit]
-            s["dismissed"] = (s.get("dismissed") or []) + [{**f, "reason": reason.strip(), "dismissed": time.time()}
-                                                           for f in hit]
-            state.write_json(sf, s)
-            return sf.stem, len(hit)
-    raise ValueError(f"no open suggestion at {where} in this repo")
+    files = [state.path("sessions", f"{session}.json")] if session else sorted(state.path("sessions").glob("*.json"))
+    at = lambda s, gate: [f for f in verdict.gated(s.get("prior") or [], gate) if verdict.loc(f) == where]
+    found = [sf for sf in files if (s := state.read_json(sf) or {}) and (session or s.get("repo") == repo)
+             and (at(s, "advise") or at(s, "block"))]
+    if not found:
+        raise ValueError(f"no open suggestion at {where}" + (f" in session {session}" if session else " in this repo"))
+    if len(found) > 1:
+        raise ValueError(f"{where} is open in more than one session; pass --session "
+                         + " or ".join(sf.stem for sf in found))
+    sf = found[0]
+    with state.locked(sf.stem):
+        s = state.read_json(sf) or {}
+        hit = at(s, "advise")
+        if not hit:
+            raise ValueError(f"{where} is blocking: argue it in your reply instead; reviewers read it")
+        s["prior"] = [f for f in s["prior"] if f not in hit]
+        s["dismissed"] = (s.get("dismissed") or []) + [{**f, "reason": reason.strip(), "dismissed": time.time()}
+                                                       for f in hit]
+        state.write_json(sf, s)
+    return sf.stem, len(hit)
 
 
 def _reopen(cur, s):
@@ -567,8 +575,14 @@ def _write_back(sf, turn_id, update, carry=None):
         state.write_json(sf, cur)
 
 
+def _declined(issues, dismissed):
+    """Issues minus repeats of a suggestion the author declined; one raised as a blocker comes back."""
+    return [i for i in issues or [] if i.get("severity") == "blocker" or not any(verdict.same(i, d) for d in dismissed or [])]
+
+
 def _carry(open_issues, owed=None):
-    return lambda cur: cur.update(prior=open_issues, carried=bool(open_issues) or cur.get("carried", False), owed=owed)
+    return lambda cur: cur.update(prior=_declined(open_issues, cur.get("dismissed")),
+                                  carried=bool(open_issues) or cur.get("carried", False), owed=owed)
 
 
 def turn_end(ev, cfg):
@@ -663,7 +677,7 @@ def _turn_end(ev, cfg, lock, fd):
 
     def advance(cur):
         cur["round"] = round_no
-        cur["prior"], cur["reverted_prior"] = open_issues, []
+        cur["prior"], cur["reverted_prior"] = _declined(open_issues, cur.get("dismissed")), []
         if action == "block":                        # the block message carried every issue whole
             _sent(cur, open_issues)
         if owed:

@@ -95,7 +95,7 @@ def message(assignments, issues, advisory, round_no, max_rounds, failed):
     return "\n".join(lines)
 
 
-def suggestions(advise, sent):
+def suggestions(advise, sent, session=None):
     """The next prompt's note on open suggestions: new ones (`key` not in `sent`) whole, the rest one line."""
     new, old = [f for f in advise if key(f) not in sent], [f for f in advise if key(f) in sent]
     n = f"{len(advise)} open suggestion{'s' if len(advise) != 1 else ''}"
@@ -103,4 +103,5 @@ def suggestions(advise, sent):
         return f"{MARKER} ● {n} ({', '.join(map(loc, old))}), not blocking; details sent earlier."
     return "\n".join([f"{MARKER} ● {n}, not blocking; fix when convenient:"] + items(new) + (
         [f"Also open, sent earlier: {', '.join(map(loc, old))}"] if old else []) + [
-        "To decline one, run `tagteam dismiss <file:line> --reason \"...\"`; reviewers see the reason."])
+        "To decline one, run `tagteam dismiss <file:line>" + (f" --session {session}" if session else "")
+        + " --reason \"...\"`; reviewers see the reason."])

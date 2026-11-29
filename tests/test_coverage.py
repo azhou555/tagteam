@@ -34,14 +34,19 @@ class Coverage(HookRig, unittest.TestCase):
             pathlib.Path(self.repo, "docs").mkdir(exist_ok=True)
             pathlib.Path(self.repo, DOC).write_text(f"# Notes {self.n}\n" + "line\n" * 10)
 
-    def stop(self, results=None, timeout=()):
+    def stop(self, results=None, timeout=(), lens=None):
         def run_all(jobs, cfg, cwd, run_dir, deadline, on_done=None):
             self.calls.append(jobs)
+            if lens:                                         # time out whoever holds this lens
+                timeout = [r for r, p in jobs.items() if lens in p]
+            else:
+                timeout = timeouts
             out = {r: ({"reviewer": r, "ok": r not in timeout, "timed_out": r in timeout, "duration": 240},
                        None if r in timeout else (results or {}).get(r, approve())) for r in jobs}
             for r, (meta, _) in out.items():
                 on_done(r, meta)
             return out
+        timeouts = timeout
         with mock.patch.object(runner, "run_all", run_all):
             return self.run_hook("claude", "x", self.claude("Stop", stop_hook_active=True, last_assistant_message="done"))
 
@@ -257,6 +262,84 @@ class Coverage(HookRig, unittest.TestCase):
         self.edit(doc=False)
         self.stop()
         self.assertEqual(self.session()["prior"], [])
+
+    def test_a_dismissed_major_stays_closed_when_the_next_review_blocks(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        self.start()
+        self.edit(doc=False)                                 # small: advisory
+        self.stop({"copilot": self.suggestion()})
+        self.dismiss("feature.py:3")
+        self.start()
+        pathlib.Path(self.repo, "feature.py").write_text("b = 1\n" * 200)     # large: blocking
+        self.assertNotIn("decision", self.stop({"copilot": self.suggestion()}))
+        self.assertEqual(self.session()["prior"], [])
+
+    def test_a_dismissed_suggestion_raised_as_a_blocker_comes_back(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion()})
+        self.dismiss("feature.py:3")
+        self.start()
+        pathlib.Path(self.repo, "feature.py").write_text("b = 1\n" * 200)
+        worse = {"verdict": "changes_requested", "summary": "",
+                 "findings": [finding("blocker", file="feature.py", line=3, claim="the loop skips the last item")]}
+        self.assertEqual(self.stop({"copilot": worse})["decision"], "block")
+
+    def test_dismiss_needs_a_session_when_two_have_it_open(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion()})
+        other = state.path("sessions", "claude-sess2.json")
+        state.write_json(other, {**self.session(), "prior": [{**self.session()["prior"][0], "claim": "another claim"}]})
+        with self.assertRaises(SystemExit) as e:
+            self.dismiss("feature.py:3")
+        self.assertIn("--session", str(e.exception.code))
+        with mock.patch("os.getcwd", return_value=self.repo):
+            cli.main(["dismiss", "feature.py:3", "--session", "claude-sess2", "--reason", "r"])
+        self.assertEqual((len(self.session()["prior"]), state.read_json(other)["prior"]), (1, []))
+
+    def test_a_retry_that_times_out_again_stops_owing_the_slot(self):
+        self.rig(use_toml(["copilot", "agy"]))
+        self.start()
+        pathlib.Path(self.repo, "feature.py").write_text("a = 1\n" * 200)
+        self.stop(lens="TESTS & EDGE CASES")                 # tests owed
+        self.stop(lens="TESTS & EDGE CASES")                 # the retry fails too: drop it, don't hold
+        self.start()
+        self.stop()                                          # nothing changed and nothing owed: no review
+        self.assertEqual(len(self.calls), 2)
+
+    def test_a_dismissal_during_a_background_review_holds(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion()})
+        self.run_detached = False
+        self.edit(doc=False)
+        self.stop()                                          # the job snapshots the open suggestion
+        self.dismiss("feature.py:3")
+        def run_all(jobs, cfg, cwd, run_dir, deadline, on_done=None):
+            for r in jobs:
+                on_done(r, {"reviewer": r, "ok": True, "timed_out": False, "duration": 1})
+            return {r: ({"reviewer": r, "ok": True, "timed_out": False, "duration": 1}, self.suggestion()) for r in jobs}
+        with mock.patch.object(runner, "run_all", run_all):
+            core.background(self.detached[-1])
+        self.assertEqual(self.session()["prior"], [])
+
+    def test_a_suggestion_in_a_nested_worktree_stays_open(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        pathlib.Path(self.repo, ".gitignore").write_text("wt/\n")
+        nested = pathlib.Path(self.repo, "wt")
+        nested.mkdir()
+        sh(str(nested), "git", "init", "-q")
+        nested.joinpath("x.py").write_text("x = 1\n")
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion(file="wt/x.py")})
+        self.edit(doc=False)
+        self.stop()                                          # unrelated review: wt/x.py is still reviewable
+        self.assertEqual([f["file"] for f in self.session()["prior"]], ["wt/x.py"])
 
 
 if __name__ == "__main__":

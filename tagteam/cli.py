@@ -214,6 +214,7 @@ def main(argv=None):
     x = sub.add_parser("dismiss", help="decline an open suggestion with a reason reviewers will read")
     x.add_argument("where", help="the suggestion's location as listed, e.g. tagteam/sandbox.py:59")
     x.add_argument("--reason", required=True)
+    x.add_argument("--session", help="the session named in the suggestion list (needed when several have it open)")
     a = p.parse_args(argv)
     if a.cmd is None:
         p.print_help()
@@ -259,7 +260,7 @@ def main(argv=None):
         heal_tick()
     elif a.cmd == "dismiss":
         try:
-            session, n = core.dismiss(changes.repo_root(os.getcwd()), a.where, a.reason)
+            session, n = core.dismiss(changes.repo_root(os.getcwd()), a.where, a.reason, a.session)
         except ValueError as e:
             sys.exit(str(e))
         print(f"dismissed {n} suggestion{'s' if n != 1 else ''} at {a.where} ({session})")

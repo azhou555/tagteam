@@ -45,7 +45,8 @@ Every surface answers two separate questions, and renders both from one structur
   its own diff needs, even if nothing changed or the diff dropped to a lower tier, and only covered slots
   are dropped from the list. Owed lenses are assigned first, so a pool shorter than the tier fills the
   missing slot, not one that already passed. An owed pair a retry couldn't reach stays owed only while retries
-  make progress: a retry that covered none of the owed pairs drops them (a `▲`, not an endless hold). A turn
+  make progress: a retry that covered none of the earlier owed pairs drops them, keeping only its own new
+failures (a `▲`, not an endless hold). A turn
   at its round cap stops retrying; the owed pairs carry into the next turn's first Stop. A repeat of an
   unrechecked blocker keeps the blocker's gate and its own (slot, path) pairs, so only the slots that raised it
   can close it. A verdict may close only the
@@ -135,9 +136,11 @@ line; any newly opened or newly demoted item is sent in full, with the already-s
 ```
 
 A suggestion closes three ways: a review that re-checks its file and no longer raises it; the author declining it
-with `tagteam dismiss <file:line> --reason "..."` (reviewers get the reason in a "Declined earlier" section, and a
-repeat raised as a suggestion stays closed; only a blocker with new evidence comes back); or its file going away
-(deleted, or ignored by git, like a scratch worktree), which closes it at the next review. Blockers can't be
+with `tagteam dismiss <file:line> --session <id> --reason "..."` (the suggestion list prints the session id; the
+location alone works when only one session has it open). Reviewers get the reason in a "Declined earlier" section,
+and a repeat below blocker severity stays closed whatever the review's mode, including from a review already
+running when the dismissal landed; only a blocker comes back. Or its file going away (deleted, or ignored by the
+git checkout that owns it, so a live nested worktree keeps its findings), which closes it at the next review. Blockers can't be
 dismissed: the author argues them in the reply, which reviewers read.
 
 ### Harnesses with no notice channel (Copilot, agy, OpenCode 2.x)
