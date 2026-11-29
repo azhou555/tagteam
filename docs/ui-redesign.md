@@ -37,8 +37,9 @@ Every surface answers two separate questions, and renders both from one structur
   exactly one of code, design, plan) and the lenses the raising reviewer held for that kind form its slots, so
   a reviewer that held code/correctness and design/design tags a design-file finding design/design only. It is
   stored as (slot, path) pairs, kept as a set through `dedupe`. A verdict closes a finding only when one of its
-  (slot, path) pairs was covered this run. A finding with no file, a file outside the reviewed paths, or no
-  slot metadata (legacy) closes only on a fully covered verdict. Uncovered changes are not
+  (slot, path) pairs was covered this run. A finding on a file outside the reviewed paths stays open, as `core.review()`
+  does today: an unrelated diff never rechecks it. A finding with no file, or a legacy finding with a file but no
+  slot metadata, closes only on a fully covered verdict that reviewed that file (fileless: any fully covered verdict). Uncovered changes are not
   absorbed either: a partial allow keeps the review point (like `hold`) and persists the uncovered
   (slot, path) pairs in the session. The next Stop routes those slots on those paths in addition to whatever
   its own diff needs, even if nothing changed or the diff dropped to a lower tier, and only covered slots
