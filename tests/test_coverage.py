@@ -455,6 +455,46 @@ class Coverage(HookRig, unittest.TestCase):
         pathlib.Path(self.repo, "feature.py").write_text("b = 1\n" * 200)     # large: blocking
         self.assertNotIn("decision", self.stop({"copilot": self.suggestion()}))
 
+    def test_a_revised_plan_nobody_could_review_keeps_its_blocker(self):
+        self.rig(use_toml(["copilot", "agy"]))
+        self.start()
+        issue = {"verdict": "changes_requested", "summary": "",
+                 "findings": [finding("blocker", file="(proposed plan)", line=None, claim="step three has no rollback")]}
+        gate = lambda plan: self.run_hook("claude", "x", self.claude("PreToolUse", tool_name="ExitPlanMode",  # noqa: E731
+                                                                     tool_input={"plan": plan}))
+        with mock.patch.object(runner, "run_all", self.by_lens({"Your lens: DESIGN": issue})):
+            gate("1. a\n2. b\n")
+        with mock.patch.object(runner, "run_all", self.by_lens({"Your lens": None})):     # everyone times out
+            out = gate("1. a\n2. b\n3. roll back b if it fails\n")
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual((out or {}).get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+        self.assertIn("step three has no rollback", out["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertEqual([f["claim"] for f in self.session()["plan_prior"]], ["step three has no rollback"])
+
+    def test_a_fileless_suggestion_closes_on_a_fully_covered_approval(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": {"verdict": "changes_requested", "summary": "",
+                               "findings": [finding(file="", line=None, claim="no tests were added")]}})
+        self.assertEqual([f["claim"] for f in self.session()["prior"]], ["no tests were added"])
+        self.edit(doc=False)
+        self.stop()
+        self.assertEqual(self.session()["prior"], [])
+
+    def test_a_suggestion_saved_with_an_absolute_path_stays_dismissed(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion()})
+        sf, old = state.path("sessions", "claude-sess1.json"), self.session()
+        legacy = os.path.join(self.repo, "feature.py")
+        state.write_json(sf, {**old, "prior": [{**old["prior"][0], "file": legacy}]})   # saved by an older version
+        self.dismiss(f"{legacy}:3")
+        self.start()
+        pathlib.Path(self.repo, "feature.py").write_text("b = 1\n" * 200)     # large: blocking
+        self.assertNotIn("decision", self.stop({"copilot": self.suggestion()}))
+
 
 if __name__ == "__main__":
     unittest.main()

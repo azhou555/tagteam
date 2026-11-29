@@ -65,7 +65,7 @@ def turn_start(ev, cfg):
     snap = changes.snapshot(repo) if repo else None
     with state.locked(_session_file(ev).stem):
         prev = state.read_json(_session_file(ev)) or {}
-        prior = prev.get("prior") or []              # open until a verdict closes them
+        prior = [_relative(f, prev.get("repo")) for f in prev.get("prior") or []]   # open until a verdict closes them
         advise = verdict.gated(prior, "advise")
         sent = set(prev.get("sent") or [])           # issue keys the author has already seen whole
         notice = prev.get("notice")                  # a background result not shown yet; the new session drops it
@@ -82,7 +82,7 @@ def turn_start(ev, cfg):
             "carried": bool(prior), "owed": prev.get("owed"), "plan_rounds": 0, "plan_prior": [],
             "outside_touched": [p for p in touched if not changes.in_repo(p, repo)], "reverted_prior": [],
             "uncovered": prev.get("uncovered") or [] if keep else [],
-            "dismissed": prev.get("dismissed") or [] if prev.get("repo") == repo else [],   # declined in this repo
+            "dismissed": [_relative(f, repo) for f in prev.get("dismissed") or []] if prev.get("repo") == repo else [],
             "sent": sorted({verdict.key(f) for f in advise}),
         })
     if advise:
@@ -232,7 +232,7 @@ def review(ev, cfg, s, artifacts, round_no, run_tag, lock, confirm=False, rebutt
         live.record_run(run)
         return "allow", completion(run), None, None, None
     paths = {a["path"] for a in artifacts}           # a suggestion is re-checked only with its own file
-    kept = [f for f in verdict.gated(s.get("prior") or [], "advise") if f["file"] not in paths]
+    kept = [f for f in verdict.gated(s.get("prior") or [], "advise") if f["file"] and f["file"] not in paths]
     action, msg, run_dir, open_issues, owed = _review(
         ev, cfg, {**s, "prior": [f for f in s.get("prior") or [] if f not in kept]}, artifacts, round_no, run_tag,
         confirm, rebuttal, _clock() if started is None else started, mode, pinned, owned)
@@ -493,6 +493,15 @@ def _rechecked(f, covered, reviewed, full):
     if not f.get("file"):
         return full
     return full and not f.get("pairs") and os.path.normpath(f["file"]) in reviewed
+
+
+def _relative(f, repo):
+    """A finding saved with an absolute path inside its repo (older versions did) names it repo-relative."""
+    file = f.get("file")
+    if not (file and repo and os.path.isabs(file)):
+        return f
+    real, root = os.path.realpath(file), os.path.realpath(repo)
+    return {**f, "file": os.path.relpath(real, root)} if real.startswith(root + os.sep) else f
 
 
 def _gone(f, repo):
@@ -876,6 +885,12 @@ def _plan_gate(ev, cfg, lock, fd):
         return None
     action, msg, run_dir, open_issues, _ = review(ev, cfg, {**s, "prior": prior}, [art], gate_rounds, "plan-gate",
                                                   lock, confirm, started=started)
+    if open_issues is None and verdict.gated(prior):    # nobody re-checked it: the blocker still stands
+        open_issues = prior
+        if not confirm:
+            action = "block"
+            msg = verdict.message({r: None for f in prior for r in f.get("reviewers") or []}, prior, [],
+                                  gate_rounds, m, []) + ("\n\n" + msg if msg else "")
 
     def settle(cur):                                 # findings carry only from a block to the next try at the same plan
         cur["plan_rounds"], cur["plan_prior"] = (0, []) if action == "allow" else (gate_rounds, open_issues)
