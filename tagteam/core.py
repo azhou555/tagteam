@@ -430,8 +430,7 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
         owed = [p for p in owed if tuple(p) not in before]
     action, issues, advisory = verdict.decide(results, cfg, round_no, mode, s.get("prior") or [], owned)
     reviewed = {os.path.normpath(a["path"]) for a in annotated}
-    reblock = not confirm and round_no <= cfg["limits"]["max_rounds_per_turn"] and verdict.gated(s.get("prior") or [])
-    if covered or reblock:                           # what nobody re-checked stays open, and a blocker still blocks
+    if covered:                                      # what nobody re-checked stays open, and a blocker still blocks
         for f in s.get("prior") or []:
             if _rechecked(f, pairs, reviewed, full) or _gone(f, repo):
                 continue
@@ -886,11 +885,13 @@ def _plan_gate(ev, cfg, lock, fd):
         return None
     action, msg, run_dir, open_issues, _ = review(ev, cfg, {**s, "prior": prior}, [art], gate_rounds, "plan-gate",
                                                   lock, confirm, started=started)
+    verdict_in = open_issues is not None
     if open_issues is None:                          # nobody re-checked it: what was open stays open
         open_issues = prior
 
-    def settle(cur):                                 # findings carry only from a block to the next try at the same plan
-        cur["plan_rounds"], cur["plan_prior"] = (0, []) if action == "allow" else (gate_rounds, open_issues)
+    def settle(cur):                                 # findings carry only from a block to the next try at the same plan;
+        if verdict_in or action == "block":          # with no verdict the plan's open blocker waits for one
+            cur["plan_rounds"], cur["plan_prior"] = (0, []) if action == "allow" else (gate_rounds, open_issues)
     _write_back(_session_file(ev), s.get("turn_id"), settle)
     if run_dir is None and action == "allow" and not open_issues and not msg:
         return None

@@ -201,8 +201,10 @@ work a fallback finished is no problem. A reviewer that failed leaves its slot o
 put, and the next Stop routes that slot again, even when nothing changed since. A slot no listed reviewer
 could take (`▲ code/tests not reviewed: no eligible reviewer`) is not retried. A verdict closes a finding
 only when it covered one of the finding's slots on the finding's file. A finding on a file the review didn't
-look at stays open, and a blocker nobody re-checked still blocks the fix round. Only a fully covered verdict
-is remembered for the same diff.
+look at stays open, and a blocker nobody re-checked still blocks the fix round when another reviewer did return
+a verdict. When no reviewer returns one, the hook fails open as everywhere else (`■ not reviewed │ ✗ 1 open`):
+the blocker stays open, a blocked plan keeps it for its next try, and the next change re-checks it. Only a fully
+covered verdict is remembered for the same diff.
 
 Open issues carry over to the next prompt in the same session. A review that finds no blocking issues,
 undoing the changes that raised them, or the last confirm review (`✗ Unresolved`) closes them. Until then,

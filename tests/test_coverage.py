@@ -455,7 +455,7 @@ class Coverage(HookRig, unittest.TestCase):
         pathlib.Path(self.repo, "feature.py").write_text("b = 1\n" * 200)     # large: blocking
         self.assertNotIn("decision", self.stop({"copilot": self.suggestion()}))
 
-    def test_a_revised_plan_nobody_could_review_keeps_its_blocker(self):
+    def test_a_revised_plan_nobody_could_review_fails_open_and_keeps_its_blocker(self):
         self.rig(use_toml(["copilot", "agy"]))
         self.start()
         issue = {"verdict": "changes_requested", "summary": "",
@@ -467,9 +467,11 @@ class Coverage(HookRig, unittest.TestCase):
         with mock.patch.object(runner, "run_all", self.by_lens({"Your lens": None})):     # everyone times out
             out = gate("1. a\n2. b\n3. roll back b if it fails\n")
         self.assertEqual(len(self.calls), 2)
-        self.assertEqual((out or {}).get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
-        self.assertIn("step three has no rollback", out["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertNotEqual((out or {}).get("hookSpecificOutput", {}).get("permissionDecision"), "deny")   # fails open
         self.assertEqual([f["claim"] for f in self.session()["plan_prior"]], ["step three has no rollback"])
+        with mock.patch.object(runner, "run_all", self.by_lens({"Your lens: DESIGN": issue})):    # next try: still held
+            out = gate("1. a\n2. b\n3. roll back b\n")
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_a_fileless_suggestion_closes_on_a_fully_covered_approval(self):
         self.rig(use_toml(["copilot"]), small_blocks=False)
@@ -495,7 +497,7 @@ class Coverage(HookRig, unittest.TestCase):
         pathlib.Path(self.repo, "feature.py").write_text("b = 1\n" * 200)     # large: blocking
         self.assertNotIn("decision", self.stop({"copilot": self.suggestion()}))
 
-    def test_a_fix_round_nobody_could_review_keeps_blocking(self):
+    def test_a_fix_round_nobody_could_review_fails_open_and_keeps_the_blocker(self):
         self.rig(use_toml(["copilot", "agy"]))
         self.start()
         pathlib.Path(self.repo, "a.py").write_text("a = 1\n" * 200)
@@ -504,13 +506,12 @@ class Coverage(HookRig, unittest.TestCase):
         self.assertEqual(self.stop({"copilot": bug})["decision"], "block")
         pathlib.Path(self.repo, "a.py").write_text("a = 2\n" * 200)
         out = self.stop(timeout=("copilot", "agy"))          # round 2: every reviewer times out
-        self.assertEqual(out.get("decision"), "block")
-        self.assertIn("a() drops the last row", out["reason"])
+        self.assertNotIn("decision", out)
+        self.assertIn("■ not reviewed", out.get("systemMessage", ""))
+        self.assertEqual([f["claim"] for f in self.session()["prior"]], ["a() drops the last row"])
         run = self.last_run()                                # the record says what the hook did
-        saved = state.read_json(pathlib.Path(run["dir"]) / "verdict.json") if run.get("dir") else None
-        self.assertEqual((run["action"], run["blocking"], sorted(run["failed"])), ("block", 1, ["agy", "copilot"]))
-        if saved is not None:
-            self.assertEqual([f["claim"] for f in saved["blocking"]], ["a() drops the last row"])
+        saved = state.read_json(state.path("runs", run["run_id"], "verdict.json"))
+        self.assertEqual((run["action"], saved["action"], sorted(run["failed"])), ("allow", "allow", ["agy", "copilot"]))
 
 
 if __name__ == "__main__":
