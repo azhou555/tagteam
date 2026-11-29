@@ -1,4 +1,5 @@
 """A partial review closes only what it re-checked, caches nothing, and keeps the review point for a retry."""
+import os
 import pathlib
 import unittest
 from unittest import mock
@@ -340,6 +341,41 @@ class Coverage(HookRig, unittest.TestCase):
         self.edit(doc=False)
         self.stop()                                          # unrelated review: wt/x.py is still reviewable
         self.assertEqual([f["file"] for f in self.session()["prior"]], ["wt/x.py"])
+
+    def test_a_dismissed_major_quoted_with_the_sandbox_path_stays_closed(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion()})
+        self.dismiss("feature.py:3")
+        self.start()
+        pathlib.Path(self.repo, "feature.py").write_text("b = 1\n" * 200)     # large: blocking, sandboxed
+
+        def run_all(jobs, cfg, cwd, run_dir, deadline, on_done=None):
+            self.calls.append(jobs)
+            self.cwds = cwd
+            meta = {"ok": True, "timed_out": False, "duration": 1}
+            for r in jobs:
+                on_done(r, {"reviewer": r, **meta})
+            return {r: ({"reviewer": r, **meta}, self.suggestion(file=str(pathlib.Path(cwd[r], "feature.py"))))
+                    for r in jobs}
+        with mock.patch.object(runner, "run_all", run_all):
+            out = self.run_hook("claude", "x", self.claude("Stop", stop_hook_active=True, last_assistant_message="d"))
+        self.assertNotEqual(os.path.realpath(self.cwds["copilot"]), os.path.realpath(self.repo))   # really sandboxed
+        self.assertNotIn("decision", out)
+        self.assertEqual(self.session()["prior"], [])
+
+    def test_a_finding_on_a_tracked_dangling_symlink_stays_open(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        os.symlink("missing-target", os.path.join(self.repo, "link.py"))
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "link")
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion(file="link.py")})
+        self.edit(doc=False)
+        self.stop()
+        self.assertEqual([f["file"] for f in self.session()["prior"]], ["link.py"])
 
 
 if __name__ == "__main__":

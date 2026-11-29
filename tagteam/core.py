@@ -407,12 +407,11 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
             _write_back(_session_file(ev), s.get("turn_id"), lambda cur: cur.update(hold=True), lambda cur: _reopen(cur, s))
         return "allow", completion(run), None, None, None
     results = {r: res for r, (_, res) in outcomes.items()}
-    for res in results.values():                     # a declined suggestion comes back only as a real blocker
-        if res:
-            res["findings"] = _declined(res["findings"], s.get("dismissed"))
     for r, res in results.items():
         if res and works[r] != (repo or ev.cwd):
             _unsandbox(res, works[r])
+        if res:                                      # repo paths now: a declined suggestion returns only as a blocker
+            res["findings"] = _declined(res["findings"], s.get("dismissed"))
         if res:
             _attribute(res["findings"], plan[r])
     failed = [r for r, res in results.items() if res is None]
@@ -499,7 +498,7 @@ def _gone(f, repo):
     if not f.get("file") or not repo:
         return False
     path = f["file"] if os.path.isabs(f["file"]) else os.path.join(repo, f["file"])
-    if not os.path.exists(path):
+    if not os.path.lexists(path):                    # a dangling tracked symlink is still a file
         return True
     owner = changes.repo_root(os.path.dirname(path)) or repo     # a nested worktree judges its own files
     return subprocess.run(["git", "-C", owner, "check-ignore", "-q", path], capture_output=True).returncode == 0
@@ -512,8 +511,8 @@ def dismiss(repo, where, reason, session=None):
         raise ValueError("a reason is required: reviewers read it")
     files = [state.path("sessions", f"{session}.json")] if session else sorted(state.path("sessions").glob("*.json"))
     at = lambda s, gate: [f for f in verdict.gated(s.get("prior") or [], gate) if verdict.loc(f) == where]
-    found = [sf for sf in files if (s := state.read_json(sf) or {}) and (session or s.get("repo") == repo)
-             and (at(s, "advise") or at(s, "block"))]
+    mine = [(sf, s) for sf in files if (s := state.read_json(sf) or {}) and (session or s.get("repo") == repo)]
+    found = [sf for sf, s in mine if at(s, "advise")] or [sf for sf, s in mine if at(s, "block")][:1]
     if not found:
         raise ValueError(f"no open suggestion at {where}" + (f" in session {session}" if session else " in this repo"))
     if len(found) > 1:
