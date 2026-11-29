@@ -9,9 +9,13 @@ from .adapters import MARKER
 RANK = {"blocker": 0, "major": 1, "minor": 2, "nit": 3}
 
 
+def _canon(path):
+    return os.path.normpath(path) if path else path
+
+
 def same(a, b):
     """The one test for "the same issue": same file, nearby line, similar claim."""
-    return (a["file"] == b["file"] and abs((a["line"] or 0) - (b["line"] or 0)) <= 3
+    return (_canon(a["file"]) == _canon(b["file"]) and abs((a["line"] or 0) - (b["line"] or 0)) <= 3
             and difflib.SequenceMatcher(None, a["claim"].lower(), b["claim"].lower()).ratio() > 0.55)
 
 

@@ -258,8 +258,9 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
     annotated = classify.annotate(artifacts, cfg)
     for a in annotated:
         groups.setdefault(a["kind"], []).append(a)
-    held = {tuple(slot.split("/", 1)) for slot, path in s.get("uncovered") or []   # owed by a partial review
-            if any(a["path"] == path for a in groups.get(slot.split("/", 1)[0], []))}
+    owing = (s.get("uncovered") or []) + [p for f in verdict.gated(s.get("prior") or []) for p in f.get("pairs") or []]
+    held = {tuple(slot.split("/", 1)) for slot, path in owing   # owed by a partial review, or the slot an open
+            if any(a["path"] == path for a in groups.get(slot.split("/", 1)[0], []))}   # blocker needs to close
     key, dig = _session_file(ev).stem, limits.digest(annotated, ev.last_message if rebuttal else "")
     seen = limits.remembered(key, dig)
     if seen:
@@ -496,7 +497,7 @@ def _rechecked(f, covered, reviewed, full):
 
 def _gone(f, repo):
     """A finding on a file that no longer exists, or that git ignores (a scratch worktree), can't be re-checked."""
-    if not f.get("file") or not repo:
+    if not f.get("file") or not repo or f["file"].startswith("("):   # "(proposed plan)" is no file
         return False
     path = f["file"] if os.path.isabs(f["file"]) else os.path.join(repo, f["file"])
     if not os.path.lexists(path):                    # a dangling tracked symlink is still a file

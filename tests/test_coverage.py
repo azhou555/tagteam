@@ -398,6 +398,63 @@ class Coverage(HookRig, unittest.TestCase):
         self.run_hook("claude", "x", {**self.claude("UserPromptSubmit", prompt="elsewhere"), "cwd": other})
         self.assertEqual(self.session()["dismissed"], [])
 
+    def by_lens(self, results):
+        """run_all whose reviewers answer by the lens in their prompt: {lens text: result or None (timeout)}."""
+        def run_all(jobs, cfg, cwd, run_dir, deadline, on_done=None):
+            self.calls.append(jobs)
+            out = {}
+            for r, prompt in jobs.items():
+                res = next((v for k, v in results.items() if k in prompt), approve())
+                meta = {"reviewer": r, "ok": res is not None, "timed_out": res is None, "duration": 1}
+                on_done(r, meta)
+                out[r] = (meta, res)
+            return out
+        return run_all
+
+    def test_a_plan_blocker_holds_when_its_lens_times_out_and_another_approves(self):
+        self.rig(use_toml(["copilot", "agy"]))
+        self.start()
+        issue = {"verdict": "changes_requested", "summary": "",
+                 "findings": [finding("blocker", file="(proposed plan)", line=None, claim="step three has no rollback")]}
+        gate = lambda plan: self.run_hook("claude", "x", self.claude("PreToolUse", tool_name="ExitPlanMode",  # noqa: E731
+                                                                     tool_input={"plan": plan}))
+        with mock.patch.object(runner, "run_all", self.by_lens({"Your lens: DESIGN": issue})):
+            self.assertEqual(gate("1. a\n2. b\n")["hookSpecificOutput"]["permissionDecision"], "deny")
+        with mock.patch.object(runner, "run_all", self.by_lens({"Your lens: DESIGN": None})):
+            out = gate("1. a\n2. b\n3. roll back b if it fails\n")        # revised; design times out
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual((out or {}).get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+
+    def test_a_small_fix_reroutes_the_lens_its_open_blocker_needs(self):
+        self.rig(use_toml(["copilot", "agy"]))
+        self.start()
+        pathlib.Path(self.repo, "feature.py").write_text("a = 1\n" * 200)      # large: correctness and tests
+        bug = {"verdict": "changes_requested", "summary": "",
+               "findings": [finding("blocker", file="feature.py", line=3, claim="no test covers the empty list")]}
+        hook = lambda: self.run_hook("claude", "x", self.claude("Stop", stop_hook_active=True,  # noqa: E731
+                                                                last_assistant_message="done"))
+        with mock.patch.object(runner, "run_all", self.by_lens({"TESTS & EDGE CASES": bug})):
+            self.assertEqual(hook()["decision"], "block")
+        pathlib.Path(self.repo, "feature.py").write_text("a = 1\n" * 199 + "b = 2\n")   # one-line fix: small
+        with mock.patch.object(runner, "run_all", self.by_lens({})):
+            out = hook()
+        self.assertTrue(any("TESTS & EDGE CASES" in p for p in self.calls[-1].values()))
+        self.assertNotIn("decision", out)
+        self.assertEqual(self.session()["prior"], [])
+
+    def test_a_suggestion_stored_with_dot_slash_stays_dismissed(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion()})
+        sf = state.path("sessions", "claude-sess1.json")
+        old = self.session()
+        state.write_json(sf, {**old, "prior": [{**old["prior"][0], "file": "./feature.py"}]})   # saved pre-upgrade
+        self.dismiss("./feature.py:3")
+        self.start()
+        pathlib.Path(self.repo, "feature.py").write_text("b = 1\n" * 200)     # large: blocking
+        self.assertNotIn("decision", self.stop({"copilot": self.suggestion()}))
+
 
 if __name__ == "__main__":
     unittest.main()
