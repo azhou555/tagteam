@@ -33,16 +33,23 @@ Measured against `~/.tagteam` on 2026-11-28 (373 runs) and this session's transc
 Every surface answers two separate questions, and renders both from one structure:
 
 - **Your code**: the session's outstanding findings (`prior`, open until a verdict closes them) plus the last
-  run's outcome: `passed` · `suggestions` · `blocked` · `unresolved` · `running`. A verdict may close only the
+  run's outcome: `passed` · `suggestions` · `blocked` · `unresolved` · `running`. Each finding carries the slots (kind+lens) and paths of the review that raised it, kept through `dedupe`
+  as a set. A verdict may close a finding only when one of its slots was covered on one of its paths this run;
+  a legacy finding with no slot metadata closes only on a fully covered verdict. Uncovered changes are not
+  absorbed either: a partial allow keeps the review point (like `hold`) for the uncovered paths, so the next
+  Stop reviews them even when nothing changed since. A verdict may close only the
   findings its covered assignments rechecked, and only a fully covered verdict goes in the verdict cache (today
   `limits.remember` caches any verdict, so a same-digest Stop after a partial allow skips the missing review). Today `core._review` replaces `prior` with the merged findings whenever
   any reviewer returns, so a design suggestion on a changed file disappears when the design reviewer failed and
   the code reviewer passed. That is a bug to fix first (tasks/todo.md), or `✗ N open` undercounts.
 - **tagteam itself**: a list of `Problem(level, scope, who, what, fix)`, built in one place
   (`health.problems(run=None)`). Scope decides the level:
-  - **This turn** (from the caller's run: the session's run for the status line, the latest run for watch and the
-    menu bar). Coverage is judged per assignment, an artifact kind plus its lens (code/correctness,
-    code/tests, design/design, ...), after fallbacks: an assignment is covered when a usable verdict came back
+  - **This turn** (from the caller's runs: the session's latest run for the status line; for watch and the
+    menu bar, the latest run of each session younger than a day, so one session's healthy review never hides
+    another's unreviewed turn; the title shows the worst, the dropdown names each affected session). Coverage is judged per slot, an artifact kind plus its lens (code/correctness,
+    code/tests, design/design, ...). The expected slots come from the configured reviewer count per tier
+    (`per_change`) before availability filtering, so a slot routing couldn't fill is recorded as uncovered with
+    its routing reason (`code/tests: no eligible reviewer`). After fallbacks: an assignment is covered when a usable verdict came back
     for it, from its reviewer or the fallback that inherited it. `broken` (`■`) when no assignment is covered. `degraded` (`▲`)
     when some are not, named in one compact warning (`▲ code/tests not reviewed: agy timed out`). A failed reviewer whose
     work a fallback finished is no problem at all; it stays in the run details. A turn problem drops out with
@@ -99,7 +106,8 @@ Harnesses without a status line (Codex) keep a one-line result at the next promp
 
 ### Block message to the author: findings whole
 
-Each finding keeps its claim, location, evidence and fix in full: the author fixes better with all of it. Only
+Each finding keeps its claim, location, evidence and fix in full, minor notes included (today they're one line
+each, at most 8; they become whole like the rest): the author fixes better with all of it. Only
 the header shrinks to one line:
 
 ```
@@ -156,8 +164,9 @@ as `level:who:what` items joined by `;`, empty when none, so existing scripts ke
 Each step ends in a check, and the first one makes the others small:
 
 0. Fix the partial-review bug above: a verdict closes only findings its covered assignments rechecked, and only
-   a fully covered verdict is cached. Regression cases: mixed-kind review with one kind timing out, and a
-   same-digest Stop after that partial allow.
+   a fully covered verdict is cached. Regression cases, through the Stop handler: mixed-kind review with one
+   kind timing out keeps that kind's suggestion open; a partial allow with no findings followed by an unchanged
+   Stop re-reviews the uncovered slot; one eligible reviewer for a two-slot tier leaves `code/tests` uncovered.
 1. Record reviewer outcomes, routing exclusions and per-kind coverage on the run (`core._review`, `router.route`); then
    `health.problems(run)` with tests over recorded states, including the 47 partial-failure runs.
 2. Glyph table in `live.KINDS` split by axis; status line and completion notice render from (1), with the
