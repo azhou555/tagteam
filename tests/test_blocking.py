@@ -451,7 +451,7 @@ class Surfaces(unittest.TestCase):
         self.assertIn("tagteam\x1b[0m \x1b[38;5;153m● 2\x1b[0m", live.segment("claude", "s", color=True))
         self.assertIn("● Suggestions: 2 issues, not blocking  (not blocking, 3s)", live.render_watch())
         self.assertIn("● Suggestions: 2 issues, not blocking · not blocking | color=#3B7DC4,#B3D4FF", live.render_swiftbar())
-        self.assertIn("sfcolor2=#3B7DC4,#B3D4FF", live.render_swiftbar().splitlines()[0])
+        self.assertTrue(live.render_swiftbar().startswith(":person.2.fill: ● 2 | "))
 
     def test_each_agent_has_its_color(self):
         live.record_run({**self.run_rec(), "reviewers": ["codex", "copilot"]})
@@ -471,9 +471,29 @@ class Surfaces(unittest.TestCase):
             {**finding("blocker", file="a.py", claim="drops the last row"), "gate": "block"}]})
         out = live.render_swiftbar().splitlines()
         i = out.index("Open issues · Blocking | size=11 color=gray")
-        self.assertEqual(out[i:i + 4], [
-            "Open issues · Blocking | size=11 color=gray", "[blocker] a.py: drops the last row (claude) | color=#C8554F,#FFB3B3",
-            "Open issues · Not blocking | size=11 color=gray", "[minor] b.py: name is unclear (claude) | color=#3B7DC4,#B3D4FF"])
+        self.assertEqual(out[i:i + 7], [
+            "Open issues · Blocking | size=11 color=gray",
+            "[blocker] a.py:10: drops the last row  (claude s) | color=#C8554F,#FFB3B3",
+            "--Where: a.py:10 | font=Menlo size=12", "--Claim: drops the last row | font=Menlo size=12",
+            "--Evidence: e | font=Menlo size=12", "--Fix: f | font=Menlo size=12",
+            "Open issues · Not blocking | size=11 color=gray"])
+        self.assertEqual(out[i + 7], "[minor] b.py:10: name is unclear  (claude s) | color=#3B7DC4,#B3D4FF")
+
+    def test_menu_bar_lists_every_issue_and_minor_note(self):
+        state.write_json(state.path("sessions", "claude-s.json"), {"prior": [
+            {**finding(file="a.py", line=i, claim=f"issue {i}"), "gate": "advise"} for i in range(10)]})
+        live.record_run(self.run_rec(run_id="r9"))
+        note = {**finding("nit", file="c.py", claim="a typo in the docstring"), "reviewers": ["agy"]}
+        state.write_json(state.path("runs", "r9", "verdict.json"), {"action": "allow", "advisory": [note]})
+        out = live.render_swiftbar().splitlines()
+        rows = [l for l in out if l.startswith("[major] a.py:")]
+        more = [l for l in out if l.startswith("--[major] a.py:")]
+        self.assertEqual((len(rows), len(more)), (8, 2))                # past 8, a submenu
+        self.assertIn("2 more…", out)
+        self.assertIn("----Fix: f | font=Menlo size=12", out)
+        i = out.index("Minor notes | size=11 color=gray")
+        self.assertTrue(out[i + 1].startswith("[nit] c.py:10: a typo in the docstring  (claude s) | "))
+        self.assertIn("--Reviewers: agy | font=Menlo size=12", out[i + 1:i + 7])
 
     def test_status_command(self):
         live.record_run(self.run_rec())

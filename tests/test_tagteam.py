@@ -13,7 +13,7 @@ import warnings
 from unittest import mock
 
 from tests.helpers import CFG, FULL, ROOT, HookRig, art, finding, fx, make_repo, sh, use_toml, write_user_config  # isort: skip (sets TAGTEAM_HOME before tagteam imports)
-from tagteam import adapters, changes, classify, core, harnesses, health, install, live, router, runner, sandbox, state, verdict  # noqa: E402
+from tagteam import adapters, changes, classify, core, harnesses, health, install, live, quota, router, runner, sandbox, state, verdict  # noqa: E402
 from tagteam.harnesses import agy as agy_h, base as harness_base, claude as claude_h, codex as codex_h, copilot as copilot_h  # noqa: E402
 
 
@@ -675,28 +675,33 @@ class Live(unittest.TestCase):
         live.note_error()
         self.assertEqual(live.segment("claude", "s"), "tagteam ✓")
 
-    def test_swiftbar_title_flags_and_health_block(self):
-        self.assertNotIn("⚠", live.render_swiftbar().splitlines()[0])
-        self.assertNotIn("Health", live.render_swiftbar())
+    def test_swiftbar_problems_come_first_and_click_to_their_fix(self):
+        self.assertTrue(live.render_swiftbar().startswith(':person.2.fill: | tooltip="tagteam: all is well"'))
+        self.assertNotIn("Problems", live.render_swiftbar())             # all-ok health is hidden
+        write_user_config(use_toml(["copilot", "agy", "codex"]))
         health.save(self.NEED)
-        for i in range(7):
-            health.event("agy", "demoted", f"why {i}")
+        quota.cooldown("codex", 15)
+        live.note_error()
         out = live.render_swiftbar().splitlines()
-        self.assertIn("⚠", out[0])
-        i = next(i for i, l in enumerate(out) if l.startswith("Health"))
-        self.assertIn("copilot: needs_you", out[i + 1])
-        self.assertIn("agy: demoted", out[i + 2])
-        self.assertEqual(sum("demoted: why" in l for l in out[i:]), 5)
-        self.assertLess(i, next(i for i, l in enumerate(out) if l.startswith("Recent reviews")))
+        self.assertTrue(out[0].startswith(":person.2.fill: ▲ | "), out[0])
+        i = out.index("Problems | size=11 color=gray")
+        amber = live.TAGTEAM["degraded"]["hex"]
+        self.assertEqual(out[i + 1], f"▲ copilot: not logged in → copilot login | color={amber}")
+        self.assertEqual(out[i + 2], f"▲ agy: demoted: most recent calls failed | color={amber}")
+        self.assertRegex(out[i + 3], r"^▲ codex: paused 15 more min after failures → tagteam doctor --clear \| "
+                                     r"color=\S+ bash=\S+ (param\d=\S+ )*param\d=\"doctor\" param\d=\"--clear\" terminal=true$")
+        self.assertIn("▲ hooks: 1 hook error in 24h → see tagteam.log", out[i + 4])
+        self.assertIn('bash=/usr/bin/open param1=-t', out[i + 4])
+        self.assertLess(i, out.index("Recent reviews (click to open the run) | size=11 color=gray"))
 
-    def test_watch_health_block(self):
-        self.assertNotIn("Health", live.render_watch())
+    def test_watch_lists_problems_first(self):
+        self.assertNotIn("Problems", live.render_watch())
         health.save(self.NEED)
         health.event("agy", "demoted", "most recent calls failed")
         out = live.render_watch()
-        self.assertIn("Health:\n  copilot  needs_you: not logged in → copilot login\n  agy      demoted", out)
-        self.assertIn("agy demoted: most recent calls failed", out)
-        self.assertLess(out.index("Running"), out.index("Health"))
+        self.assertIn("Problems:\n  ▲ copilot: not logged in → copilot login\n  ▲ agy: demoted: most recent calls failed", out)
+        self.assertIn("agy demoted: most recent calls failed", out)               # the heal history
+        self.assertLess(out.index("Problems"), out.index("Running"))
 
     def test_tracking_lifecycle_and_progress(self):
         with live.tracking(self.rec()) as update:
@@ -804,21 +809,22 @@ class Live(unittest.TestCase):
 
     def test_swiftbar_states(self):
         self.assertTrue(live.render_swiftbar().startswith(
-            ':person.2.fill: :checkmark.seal: 0 | tooltip="tagteam: no reviews yet" sfcolor1=' + live.BRAND["hex"]))
+            ':person.2.fill: | tooltip="tagteam: all is well" sfcolor1=' + live.BRAND["hex"]))
         live.record_run(self.done_run(action="block", blocking=1))
+        self.open("block")
         out = live.render_swiftbar()
         rose = live.KINDS["blocked"]["hex"]
-        self.assertTrue(out.startswith(":person.2.fill: :xmark.octagon.fill: 1 | "), out)
-        self.assertIn(f"sfcolor2={rose}", out.splitlines()[0])
+        self.assertTrue(out.startswith(":person.2.fill: ✗ 1 | "), out)
         self.assertIn(f"Changes requested: 1 issue to fix (round 1/2) · blocking | color={rose} bash=/usr/bin/open", out)
-        live.note_error()
-        head = live.render_swiftbar().splitlines()[0]
-        self.assertIn(":exclamationmark.triangle.fill:", head)
-        self.assertIn(f"sfcolor3={rose}", head)
+        live.record_run(self.done_run(session_id="other", reviewers=["agy"], failed=["agy"]))
+        live.record_run(self.done_run())                     # a later healthy run elsewhere hides nothing
+        out = live.render_swiftbar().splitlines()
+        self.assertTrue(out[0].startswith(":person.2.fill: ■ · ✗ 1 | "), out[0])
+        self.assertIn(f"■ not reviewed: agy failed  (claude other) | color={live.TAGTEAM['broken']['hex']} "
+                      "bash=/usr/bin/open", "\n".join(out))
         with live.tracking(self.rec()):
             head = live.render_swiftbar().splitlines()[0]
-        self.assertTrue(head.startswith(":person.2.fill: :arrow.triangle.2.circlepath: 0s"), head)
-        self.assertIn(f"sfcolor2={live.KINDS['running']['hex']}", head)
+        self.assertTrue(head.startswith(":person.2.fill: ■ · ⟳ 0s | "), head)
 
     def test_backfill_of_older_days_reads_as_zero_today(self):
         with mock.patch.object(state, "STATE", pathlib.Path(tempfile.mkdtemp())):
@@ -846,8 +852,8 @@ class Live(unittest.TestCase):
                            capture_output=True, text=True, cwd=ROOT, env={**os.environ, "NO_COLOR": "1"})
         self.assertEqual(r.stdout.strip(), "tagteam ✓")
         r = subprocess.run([sys.executable, "-m", "tagteam.live", "swiftbar"], capture_output=True, text=True,
-                           cwd=ROOT)
-        self.assertTrue(r.stdout.startswith(":person.2.fill: :checkmark.seal.fill: 1 | "), r.stdout)
+                           cwd=ROOT, env={**os.environ, "HOME": tempfile.mkdtemp()})     # no real agent hook files
+        self.assertTrue(r.stdout.startswith(':person.2.fill: | tooltip="tagteam: all is well"'), r.stdout)
         r = subprocess.run([sys.executable, "-m", "tagteam.live"], input="not json", capture_output=True,
                            text=True, cwd=ROOT)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))

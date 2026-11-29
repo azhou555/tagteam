@@ -60,14 +60,14 @@ def decide(results, cfg, round_no, mode="block", carried=(), owned=None):
     return action, issues, advisory
 
 
-def _loc(f):
-    return f"{f['file']}:{f['line']}" if f.get("line") else (f["file"] or "(general)")
+def loc(f):
+    return f"{f.get('file') or '(general)'}" + (f":{f['line']}" if f.get("line") else "")
 
 
 def items(issues):
     lines = []
     for i, f in enumerate(issues, 1):
-        lines.append(f"{i}. [{f['severity']}] {_loc(f)}: {f['claim']}  ({', '.join(f['reviewers'])})"
+        lines.append(f"{i}. [{f['severity']}] {loc(f)}: {f['claim']}  ({', '.join(f['reviewers'])})"
                      + ("  [not blocking: this file changed outside your own tool calls]" if f.get("not_own") else ""))
         if f["evidence"]:
             lines.append(f"   Evidence: {f['evidence']}")
@@ -100,6 +100,6 @@ def suggestions(advise, sent):
     new, old = [f for f in advise if key(f) not in sent], [f for f in advise if key(f) in sent]
     n = f"{len(advise)} open suggestion{'s' if len(advise) != 1 else ''}"
     if not new:
-        return f"{MARKER} ● {n} ({', '.join(map(_loc, old))}), not blocking; details sent earlier."
+        return f"{MARKER} ● {n} ({', '.join(map(loc, old))}), not blocking; details sent earlier."
     return "\n".join([f"{MARKER} ● {n}, not blocking; fix when convenient:"] + items(new) + (
-        [f"Also open, sent earlier: {', '.join(map(_loc, old))}"] if old else []))
+        [f"Also open, sent earlier: {', '.join(map(loc, old))}"] if old else []))

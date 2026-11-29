@@ -54,7 +54,7 @@ def author_part(h, entries):
         return "author – no hooks", True
     missing = sorted({t for e in entries for t in e if t.startswith("/") and not os.path.exists(t)})
     if missing:
-        return f"author ✗ hooks point at missing {', '.join(missing)} (run tagteam install)", False
+        return f"author ■ hooks point at missing {', '.join(missing)} (run tagteam install)", False
     if any(e != install.entry_argv() for e in entries):
         return "author ✓ hooks ok · path differs from this install (tagteam install updates it)", True
     return "author ✓ hooks current", True
@@ -66,13 +66,13 @@ def reviewer_part(name, h, use, off, paused):
     if name not in use:
         return "reviewer – not listed", True
     if off is None:
-        return "reviewer ✗ disabled-reviewer list unreadable, so none review; `tagteam doctor --clear` resets it", False
+        return "reviewer ■ disabled-reviewer list unreadable, so none review; `tagteam doctor --clear` resets it", False
     if name in off:
-        return f"reviewer ✗ disabled by sandbox ({off[name].get('reason', '?')}); `tagteam doctor --clear` re-enables", False
+        return f"reviewer ■ disabled by sandbox ({off[name].get('reason', '?')}); `tagteam doctor --clear` re-enables", False
     if paused is None:
-        return "reviewer ✗ cooldown list unreadable, so none review; `tagteam doctor --clear` resets it", False
+        return "reviewer ■ cooldown list unreadable, so none review; `tagteam doctor --clear` resets it", False
     if name in paused:
-        return (f"reviewer ⚠ listed #{use.index(name) + 1}, paused {paused[name]} more min after failures; "
+        return (f"reviewer ▲ listed #{use.index(name) + 1}, paused {paused[name]} more min after failures; "
                 "`tagteam doctor --clear` resumes"), True
     return f"reviewer ✓ listed #{use.index(name) + 1}", True
 
@@ -135,8 +135,15 @@ def probe_one(name, cfg):
     return probe(name, cfg)[0]
 
 
+def _problem(p, e=None):
+    probe_at = (e or {}).get("next_probe")
+    return (f"{health.GLYPH[p.level]} {p.what}" + (f" → {p.fix}" if p.fix else "")
+            + (f" (next probe {time.strftime('%H:%M', time.localtime(probe_at))})" if isinstance(probe_at, (int, float)) else ""))
+
+
 def run(probe, clear):
-    """Print one line per agent; return 0 if every configured role is healthy, else 1."""
+    """Print one line per agent, then tagteam's other standing problems; return 0 if every configured role is
+    healthy and nothing needs you (no needs-you item, no unapproved or stale hooks), else 1."""
     if clear:
         was, was_paused = limits.disabled(), paused_minutes(time.time())
         limits.clear_disabled()
@@ -157,9 +164,15 @@ def run(probe, clear):
         cfg, ok = None, False
     use = list(dict.fromkeys((cfg or {}).get("reviewers", {}).get("use") or []))
     off, paused, found = limits.disabled(), paused_minutes(time.time()), harnesses.detected()
+    probs, revs = {}, health.load().get("reviewers") or {}
+    for p in health.problems():                       # disabled and paused are in the reviewer part already
+        if not p.what.startswith(("disabled", "paused")) or p.who not in harnesses.ALL:
+            probs.setdefault(p.who, []).append(p)
+    ok &= not health.needs_you()
     for name, h in harnesses.ALL.items():
+        mine = [_problem(p, revs.get(name)) for p in probs.pop(name, [])]
         if name not in found:
-            print(f"{name:9}not installed")
+            print(f"{name:9}" + " · ".join(["not installed", *mine]))
             continue
         parts, entries = [], hook_entries(h.hooks_path())
         for text, healthy in (author_part(h, entries), reviewer_part(name, h, use, off, paused)):
@@ -168,17 +181,18 @@ def run(probe, clear):
             ok &= healthy
         configured = bool(entries) or name in use
         if h.logged_in() is False and configured:
-            parts.append("✗ not logged in")
+            parts.append("■ not logged in")
             ok = False
         trust = h.hook_trust() if h.hook_trust and entries else "trusted"
-        if trust != "trusted":
-            parts.append({"unapproved": f"⚠ approve hooks in {name} (/hooks)",
-                          "stale": f"⚠ re-approve hooks in {name} (/hooks)"}.get(trust, f"? approve hooks in {name} (/hooks)"))
-        if (e := (health.load().get("reviewers") or {}).get(name)) and e.get("status", "ok") != "ok":
-            probe_at = e.get("next_probe")
-            parts.append(f"health {e['status']}" + (f" (next probe {time.strftime('%H:%M', time.localtime(probe_at))})"
-                                                     if isinstance(probe_at, (int, float)) else ""))
-        print(f"{name:9}" + " · ".join(parts))
+        ok &= trust not in ("unapproved", "stale")       # its turns go unreviewed until you approve them
+        if trust not in ("unapproved", "stale", "trusted"):
+            parts.append(f"? approve hooks in {name} (/hooks)")
+        if mine:
+            parts = [x.replace("reviewer ✓", "reviewer ▲", 1) for x in parts]
+        print(f"{name:9}" + " · ".join(parts + mine))
+    for who, ps in probs.items():
+        for p in ps:
+            print(f"{'tagteam':9}{health.line(p)}")
     if probe:
         for name in use:
             if name in found and off is not None and name not in off and harnesses.get(name).reviewer:

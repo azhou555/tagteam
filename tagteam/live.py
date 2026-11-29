@@ -10,9 +10,11 @@ import fcntl
 import json
 import os
 import sys
+import textwrap
 import time
 
 from . import health, state
+from .verdict import loc as _loc
 
 ERROR_WINDOW = 86400
 SESSION_TTL = 7 * 86400
@@ -272,15 +274,6 @@ def _dur(secs):
     return f"{secs // 60}m{secs % 60:02d}s" if secs >= 60 else f"{secs}s"
 
 
-def _ago(ts, now):
-    secs = max(0, int(now - ts))
-    if secs < 60:
-        return "just now"
-    if secs < 3600:
-        return f"{secs // 60}m ago"
-    return f"{secs // 3600}h ago" if secs < 86400 else f"{secs // 86400}d ago"
-
-
 class Paint:
     """ANSI helpers that collapse to plain text when color is off."""
 
@@ -340,18 +333,41 @@ def _mode(run):
     return "blocking" if run.get("mode", "block") == "block" else "not blocking"
 
 
-def open_issues(now=None):
-    """[(author, issue)] still open in sessions active in the last week."""
+def sessions(now=None):
+    """{session key: (label, session state)} for sessions active in the last week, oldest file first."""
     now = now or time.time()
-    out = []
+    out = {}
     for p in sorted(state.path("sessions", "x").parent.glob("*.json")):
         try:
             fresh = p.stat().st_mtime >= now - SESSION_TTL
         except OSError:
             continue
         s = state.read_json(p) if fresh else None
-        out += [(p.stem.split("-", 1)[0], f) for f in (s or {}).get("prior") or [] if isinstance(f, dict)]
+        if isinstance(s, dict):
+            author, _, sid = p.stem.partition("-")
+            out[p.stem] = (f"{author} {sid[:8]}", s)
     return out
+
+
+def open_issues(now=None):
+    """[(session label, issue)] still open in sessions active in the last week."""
+    return [(label, f) for label, s in sessions(now).values() for f in s.get("prior") or [] if isinstance(f, dict)]
+
+
+def latest_runs(now=None):
+    """{(author, session id): its latest run}, for sessions with a run in the last day."""
+    now = now or time.time()
+    return {(r.get("author"), r.get("session_id")): r for r in state.read_jsonl(state.path("runs.jsonl"), now - 86400)}
+
+
+def problems(now=None):
+    """[(session label or None, run or None, Problem)]: each recent session's turn problems, worst first, then
+    the standing ones. One session's healthy review never hides another's unreviewed turn."""
+    now = now or time.time()
+    turn = [(f"{a} {(sid or '')[:8]}", r, p) for (a, sid), r in latest_runs(now).items()
+            for p in health.problems(r, maintenance=False, now=now)]
+    turn.sort(key=lambda x: x[2].level != "broken")
+    return turn + [(None, None, p) for p in health.problems(now=now)]
 
 
 def short(p):
@@ -446,34 +462,33 @@ def _when(ts, now):
     return time.strftime("%H:%M" if _day(ts) == _day(now) else "%a %H:%M", time.localtime(ts))
 
 
-def _health_rows():
-    """(rows, events) for the Health block: one (name, status, reason) per tracked reviewer or author, and the last
-    five heal events; ([], []) while all is ok and nothing was healed."""
-    d, evs = health.load(), health.events(5)
-    rows = [(n, e.get("status", "ok"), e.get("reason") or "") for sec in ("reviewers", "authors")
-            for n, e in (d.get(sec) if isinstance(d.get(sec), dict) else {}).items() if isinstance(e, dict)]
-    return (rows, evs) if evs or any(st != "ok" for _, st, _ in rows) else ([], [])
-
-
 def _heal_line(e, now):
     return f"{_when(e.get('ts', 0), now)} {e.get('reviewer') or 'tagteam'} {e.get('action')}: {e.get('why')}"
 
 
+def _problem_text(label, p):
+    return health.line(p) + (f"  ({label})" if label else "")
+
+
 def render_watch(now=None, recent=5, color=False):
+    """The live view, in the menu bar's order: problems, open issues, running reviews, history."""
     now = now or time.time()
     paint = Paint(color)
-    s = _load_status(now)
-    lines = [f"tagteam watch  {time.strftime('%H:%M:%S', time.localtime(now))}", ""]
+    lines = [f"tagteam watch  {time.strftime('%H:%M:%S', time.localtime(now))}"]
+    found = problems(now)
+    if found:
+        lines.append("\nProblems:")
+        lines += [f"  {paint.fg(TAGTEAM[p.level]['ansi'], _problem_text(label, p))}" for label, _, p in found]
+    issues = open_issues(now)
+    if issues:
+        lines.append("\nOpen issues:")
+        for gate, kind in (("block", "blocked"), ("advise", "suggestions")):
+            lines += [f"  {paint.kind(kind, CODE[kind]['icon'])} [{f.get('severity')}] {_loc(f)}: {f.get('claim')}"
+                      f"  ({label})" for label, f in issues if f.get("gate", "block") == gate]
     running = active(now)
-    lines.append(f"Running ({len(running)}):")
+    lines.append(f"\nRunning ({len(running)}):")
     lines += [f"  {paint.kind('running', _doing(r))}  {paint.agents([r['author']], 7)} {_progress(r, now, paint)}"
               for r in running] or ["  none"]
-    rows, evs = _health_rows()
-    if rows or evs:
-        lines.append("\nHealth:")
-        lines += ["  " + (paint.kind("blocked", t) if st == "needs_you" else t)
-                  for n, st, why in rows if (t := f"{n:8} {st}" + (f": {why}" if why else ""))]
-        lines += [f"  {_heal_line(e, now)}" for e in evs]
     today, week = _today_and_week(now)
     lines.append(f"\nReviews today: {len(today)}")
     for key, label in (("author", "by author"), ("reviewers", "by reviewer")):
@@ -488,9 +503,10 @@ def render_watch(now=None, recent=5, color=False):
                      f"{paint.kind(kind, summary(r))}  ({_mode(r)}, {_dur(r['duration'])})")
     if not week:
         lines.append("  none")
-    if s["errors"]:
-        lines.append("\n" + paint.kind("blocked", f"⚠ {_plural(len(s['errors']), 'hook error')} in 24h: "
-                                                  f"see {state.path('tagteam.log')}"))
+    evs = health.events(5)
+    if evs:
+        lines.append("\nSelf-heal:")
+        lines += [f"  {_heal_line(e, now)}" for e in evs]
     return "\n".join(lines)
 
 
@@ -521,27 +537,86 @@ def _sb_agents(text, names, **params):
     return _sb(text, **params, **{f"sfcolor{i}": AGENTS.get(n, BRAND)["hex"] for i, n in enumerate(names[:10], 1)})
 
 
+def _finding_rows(f, label, depth):
+    """A finding's row and, one level down, the whole finding: location, claim, evidence, fix."""
+    sub = "--" * (depth + 1)
+    head = f"[{f.get('severity')}] {_loc(f)}: {f.get('claim')}"
+    rows = [_sb(("--" * depth) + (head[:100] + "…" if len(head) > 100 else head) + f"  ({label})",
+                color=KINDS[{"block": "blocked", "advise": "suggestions"}.get(f.get("gate"), "passed")]["hex"])]
+    for name, text in (("Where", _loc(f)), ("Claim", f.get("claim")), ("Evidence", f.get("evidence")),
+                       ("Fix", f.get("suggested_fix")), ("Reviewers", ", ".join(f.get("reviewers") or []))):
+        for i, part in enumerate(textwrap.wrap(str(text or ""), 100)):
+            rows.append(_sb(sub + (f"{name}: " if i == 0 else "    ") + part, font="Menlo", size=12))
+    return rows
+
+
+def _section(title, found, depth=0, cap=8):
+    """A section's rows: up to `cap` findings, the rest under a submenu."""
+    if not found:
+        return []
+    rows = [_sb(title, size=11, color="gray")]
+    for label, f in found[:cap]:
+        rows += _finding_rows(f, label, depth)
+    if found[cap:]:
+        rows.append(_sb(f"{len(found) - cap} more…"))
+        for label, f in found[cap:]:
+            rows += _finding_rows(f, label, depth + 1)
+    return rows
+
+
+def _minor_notes(now):
+    """[(session label, note)] from each recent session's latest saved verdict: findings no agent sees."""
+    out, latest = [], {}
+    for r in state.read_jsonl(state.path("runs.jsonl"), now - SESSION_TTL):
+        if state.path("runs", r["run_id"], "verdict.json").exists():
+            latest[(r.get("author"), r.get("session_id"))] = r
+    for (a, sid), r in latest.items():
+        notes = (state.read_json(state.path("runs", r["run_id"], "verdict.json")) or {}).get("advisory") or []
+        out += [(f"{a} {(sid or '')[:8]}", {**n, "gate": "note"}) for n in notes if isinstance(n, dict)]
+    return out
+
+
+def _fix_action(label, run, p):
+    """A problem row's click: its fix. A tagteam command runs in a terminal; a log or run opens."""
+    if run is not None:
+        return {"bash": "/usr/bin/open", "param1": f'"{state.path("runs", run["run_id"], "x").parent}"',
+                "terminal": "false"}
+    if p.fix and p.fix.startswith("tagteam "):
+        from . import install
+        exe, *args = install.entry_argv()
+        return {"bash": f'"{exe}"', **{f"param{i}": f'"{a}"' for i, a in enumerate([*args, *p.fix.split()[1:]], 1)},
+                "terminal": "true"}
+    if p.fix and "tagteam.log" in p.fix:
+        return {"bash": "/usr/bin/open", "param1": "-t", "param2": f'"{state.path("tagteam.log")}"', "terminal": "false"}
+    return {}
+
+
 def render_swiftbar(now=None, recent=8):
-    """SwiftBar plugin output: a menu bar icon + today's count, and a dropdown that mirrors `watch`."""
+    """SwiftBar plugin output. Title: the worst problem, then the code state (`■ · ✗ 2`), or just the icon when
+    all is well. Dropdown: problems, open issues, running reviews, history."""
     now = now or time.time()
-    s = _load_status(now)
     running = active(now)
-    today, week = _today_and_week(now)
-    last = week[-1] if week else None
-    if running:
-        kind, title = "running", _dur(now - min(r["started"] for r in running))
-    else:
-        kind, title = (outcome(last)[0], str(len(today))) if last else (None, "0")
-    head = {"sfcolor1": BRAND["hex"]}
-    if kind:
-        head["sfcolor2"] = KINDS[kind]["hex"]
-    icon = f":{BRAND['sf']}: :{KINDS[kind]['sf'] if kind else 'checkmark.seal'}:"
-    if s["errors"] or health.needs_you():
-        title += " :exclamationmark.triangle.fill: ⚠"
-        head["sfcolor3"] = KINDS["blocked"]["hex"]
-    tip = "tagteam: " + (f"{len(running)} review(s) running" if running else
-                         summary(last) if last else "no reviews yet")
-    lines = [_sb(f"{icon} {title}", tooltip=f'"{tip}"', **head), "---"]
+    found = problems(now)
+    issues = open_issues(now)
+    blocking = [x for x in issues if x[1].get("gate", "block") == "block"]
+    worst = min((p.level for _, _, p in found), key=lambda lv: lv != "broken", default=None)
+    code = (f"{CODE['running']['icon']} {_dur(now - min(r['started'] for r in running))}" if running else
+            f"{CODE['blocked']['icon']} {len(blocking)}" if blocking else
+            f"{CODE['suggestions']['icon']} {len(issues)}" if issues else None)
+    title = " · ".join(x for x in (health.GLYPH.get(worst), code) if x)
+    tip = "; ".join([_problem_text(label, p) for label, _, p in found][:3]) or "all is well"
+    lines = [_sb(f":{BRAND['sf']}:" + (f" {title}" if title else ""), tooltip=f'"tagteam: {tip}"',
+                 sfcolor1=BRAND["hex"]), "---"]
+    if found:
+        lines.append(_sb("Problems", size=11, color="gray"))
+        lines += [_sb(_problem_text(label, p), color=TAGTEAM[p.level]["hex"], **_fix_action(label, r, p))
+                  for label, r, p in found]
+        lines.append("---")
+    sections = (_section("Open issues · Blocking", blocking) +
+                _section("Open issues · Not blocking", [x for x in issues if x[1].get("gate") == "advise"]) +
+                _section("Minor notes", _minor_notes(now)))
+    if sections:
+        lines += sections + ["---"]
     if running:
         lines.append(_sb("Running", size=11, color="gray"))
         for r in running:
@@ -549,22 +624,7 @@ def render_swiftbar(now=None, recent=8):
                                     [r["author"], *r["reviewers"]], color=KINDS["running"]["hex"]))
             lines.append(_sb(f"    {_progress(r, now)}", font="Menlo", size=12))
         lines.append("---")
-    issues = open_issues(now)
-    for gate, label, kind in (("block", "Blocking", "blocked"), ("advise", "Not blocking", "suggestions")):
-        mine = [(a, f) for a, f in issues if f.get("gate", "block") == gate]
-        if mine:
-            lines.append(_sb(f"Open issues · {label}", size=11, color="gray"))
-            lines += [_sb(f"[{f.get('severity')}] {f.get('file') or '(general)'}: {f.get('claim')} ({a})",
-                          color=KINDS[kind]["hex"]) for a, f in mine[:8]]
-    if issues:
-        lines.append("---")
-    rows, evs = _health_rows()
-    if rows or evs:
-        lines.append(_sb("Health", size=11, color="gray"))
-        lines += [_sb(f"{n}: {st}" + (f" · {why}" if why else ""),
-                      color=KINDS["blocked"]["hex"] if st == "needs_you" else "gray") for n, st, why in rows]
-        lines += [_sb(_heal_line(e, now), size=12, font="Menlo") for e in evs]
-        lines.append("---")
+    today, week = _today_and_week(now)
     lines.append(_sb(f"Reviews today: {len(today)}", size=11, color="gray"))
     if today:
         for key, label in (("author", "by author"), ("reviewers", "by reviewer")):
@@ -585,10 +645,6 @@ def render_swiftbar(now=None, recent=8):
     if not week:
         lines.append(_sb("none yet", color="gray"))
     lines.append("---")
-    if s["errors"]:
-        lines.append(_sb(f"⚠ {_plural(len(s['errors']), 'hook error')} in 24h: reviews were skipped. Open log",
-                         color=KINDS["blocked"]["hex"], bash="/usr/bin/open", param1="-t",
-                         param2=f'"{state.path("tagteam.log")}"', terminal="false"))
     from . import install
     exe, *args = install.entry_argv()
     params = {f"param{i}": f'"{a}"' for i, a in enumerate([*args, "watch"], 1)}

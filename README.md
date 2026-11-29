@@ -210,7 +210,7 @@ that color. Set `NO_COLOR=1` for plain text.
 Commands:
 
 ```sh
-tagteam watch      # live view for a spare terminal: running reviews, today's counts, last runs
+tagteam watch      # live view for a spare terminal: problems, open issues, running reviews, history
 tagteam status     # recent runs, per-reviewer counts, and this week's reviews and reported cost
 tagteam config     # the effective config, and where each value came from (default, user, repo)
 ```
@@ -226,13 +226,22 @@ status line shows `✓` or `● N`). It prints one line only for a turn problem,
 result too: `[tagteam] ✓ passed`.
 
 **Menu bar (macOS).** With [SwiftBar](https://github.com/swiftbar/SwiftBar) installed
-(`brew install --cask swiftbar`), `install` adds a menu bar item covering every agent: a sage
-two-person icon, a status icon, and today's review count (or the elapsed time while a review runs), updated
-every second. The
-dropdown lists running reviews, open issues grouped as Blocking and Not blocking, counts, and recent
-reviews with each one's kind; click one to open its run folder. If SwiftBar
-has no plugin folder yet, `install` uses `~/SwiftBar`. `install` also adds `~/Applications/tagteam.app`, so
-typing "tagteam" in Spotlight brings the item back. Without SwiftBar, or on Linux, the menu bar is skipped;
+(`brew install --cask swiftbar`), `install` adds a menu bar item covering every agent, updated every second.
+The detail lives here, out of the agents' way. The title is the sage two-person icon, then the worst problem
+and the code state (`■ · ✗ 2`, `⟳ 12s` while a review runs), or just the icon when all is well. The
+dropdown, in order:
+
+1. Problems: each session's turn problem (from its latest run in the last day, naming the session), then
+   standing ones (paused, disabled, needs you, hook approval, hook errors). Clicking one runs its fix
+   (`tagteam doctor --clear` in a terminal, the log, or the run folder).
+2. Open issues per session: blocking, then not blocking, then minor notes from the last verdict. Each row
+   opens the whole finding (location, claim, evidence, fix); past 8 in a section the rest go in a submenu.
+3. Running reviews.
+4. History: reviews today and this week, per author and reviewer, and recent reviews; click one to open its
+   run folder.
+
+If SwiftBar has no plugin folder yet, `install` uses `~/SwiftBar`. `install` also adds
+`~/Applications/tagteam.app`, so typing "tagteam" in Spotlight brings the item back. Without SwiftBar, or on Linux, the menu bar is skipped;
 `--no-menubar` skips it too and leaves an existing item as it is.
 
 Run artifacts (the request, each reviewer's raw output, the verdict) are in `~/.tagteam/state/runs/<id>/`.
@@ -356,8 +365,11 @@ for writing outside its read-only checkout or is paused after failures (with the
 Codex, whether the `/hooks` approval is missing or stale. It does not check whether an agent is logged
 in, because tagteam can't tell offline; `--probe` runs a real review, which needs a working login. If
 tagteam's own list of disabled or paused reviewers can't be read, no reviewer runs until
-`tagteam doctor --clear` resets it, and doctor says so. It exits 0 when everything it checked is healthy
-and 1 otherwise, and prints the fix in plain words.
+`tagteam doctor --clear` resets it, and doctor says so. A reviewer whose health isn't ok shows `▲` (or `■`
+when it can't review) with the reason instead of `✓`, and tagteam's other problems (hook errors, an
+unreadable safety list, a config error) follow on their own lines. It exits 0 when everything it checked is
+healthy and 1 otherwise, including when an item needs you or Codex's hooks are unapproved or stale, and
+prints the fix in plain words.
 
 ## Self-healing
 
@@ -381,9 +393,9 @@ tagteam fixes most reviewer trouble itself and only tells you about what it can'
 
 **What it flags for you.** Only things you have to fix: a reviewer's CLI is missing or logged out, a latched
 write breaker, a disabled reviewer whose repo no longer exists, stale hooks, or an author with no reviewer.
-These show in the Claude status line, in the menu bar title, and in the notice at the end of a turn (each
-issue at most once a day). `tagteam watch` and the menu bar dropdown also show a Health block whenever
-something isn't ok or there are recent self-healing events. Everything else is handled quietly.
+These show as `▲` problems in the menu bar title and dropdown, in `tagteam watch` and `tagteam doctor`, and in
+the notice at the end of a turn when there is one (each issue at most once a day). `tagteam watch` also lists
+recent self-healing events. Everything else is handled quietly.
 
 `tagteam doctor` shows each reviewer's health. `tagteam doctor --fix` runs one pass now instead of waiting.
 State is in `~/.tagteam/state/`: `health.json`, `heal.jsonl` and `probes.jsonl` (all advisory), and

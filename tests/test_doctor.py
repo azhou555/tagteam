@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from tests.helpers import ALL_AGENTS, clear_user_config, use_toml, write_user_config  # isort: skip (sets TAGTEAM_HOME before tagteam imports)
-from tagteam import cli, config, doctor, harnesses, health, heal, limits, quota, state  # noqa: E402
+from tagteam import cli, config, doctor, harnesses, health, heal, limits, live, quota, state  # noqa: E402
 from tagteam.harnesses import codex as codex_h  # noqa: E402
 from tagteam.harnesses.base import TAG  # noqa: E402
 
@@ -55,8 +55,9 @@ class Doctor(unittest.TestCase):
         health.save({"reviewers": {"codex": {"status": "demoted", "reason": "most recent calls failed",
                                               "next_probe": time.mktime((2026, 1, 1, 9, 30, 0, 0, 0, -1))}}})
         _, out = self.run_doctor()
-        self.assertIn("health demoted (next probe 09:30)", self.line(out, "codex"))
-        self.assertNotIn("health", self.line(out, "claude"))
+        self.assertIn("reviewer ▲ listed #1 · ▲ demoted: most recent calls failed (next probe 09:30)",
+                      self.line(out, "codex"))                        # not ✓: its health isn't ok
+        self.assertNotIn("demoted", self.line(out, "claude"))
         out = io.StringIO()
         for events, want in (([{"reviewer": "codex", "action": "restored", "why": "probe ok"}], "codex restored: probe ok"),
                              ([], "nothing to fix"), (None, "a heal tick is already running")):
@@ -70,7 +71,7 @@ class Doctor(unittest.TestCase):
         self.hooks("claude", entry=self.d / "gone" / "tagteam")
         rc, out = self.run_doctor()
         self.assertEqual(rc, 1)
-        self.assertIn("✗", self.line(out, "claude"))
+        self.assertIn("■", self.line(out, "claude"))
         self.assertIn("gone", self.line(out, "claude"))
 
     def test_unlisted_reviewer_reported_not_error(self):
@@ -104,18 +105,28 @@ class Doctor(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("not logged in", self.line(out, "agy"))
 
-    def test_codex_trust_hint_never_fails(self):
+    def test_unapproved_or_stale_codex_hooks_fail_the_check(self):
         self.hooks("codex")
-        for trust, want in (("unapproved", "⚠ approve hooks in codex (/hooks)"),
-                            ("stale", "⚠ re-approve hooks in codex (/hooks)"),
-                            (None, "? approve hooks in codex (/hooks)"), ("trusted", "")):
+        for trust, want, rc_want in (
+                ("unapproved", "▲ hooks not approved, so its turns aren't reviewed → approve them in codex (/hooks)", 1),
+                ("stale", "▲ hooks changed since you approved them, so its turns aren't reviewed → approve them in "
+                          "codex (/hooks)", 1),
+                (None, "? approve hooks in codex (/hooks)", 0), ("trusted", "", 0)):
             h = harnesses.ALL["codex"]
             with mock.patch.dict(harnesses.ALL, {"codex": dataclasses.replace(h, hook_trust=lambda t=trust: t)}):
                 rc, out = self.run_doctor()
-            self.assertEqual(rc, 0)
+            self.assertEqual(rc, rc_want, trust)
             line = self.line(out, "codex")
-            self.assertEqual("approve hooks" in line, bool(want))
+            self.assertEqual("approve" in line, bool(want))
             self.assertIn(want, line)
+
+    def test_a_needs_you_item_fails_the_check_and_other_problems_are_listed(self):
+        health.save({"authors": {"codex": {"status": "needs_you", "reason": "stale hooks → tagteam install"}}})
+        live.note_error()
+        rc, out = self.run_doctor()
+        self.assertEqual(rc, 1)
+        self.assertIn("▲ stale hooks → tagteam install", self.line(out, "codex"))
+        self.assertIn("tagteam  ▲ hooks: 1 hook error in 24h → see tagteam.log", out)
 
     def test_clear_says_whether_it_cleared(self):
         _, out = self.run_doctor(clear=True)

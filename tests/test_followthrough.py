@@ -402,13 +402,11 @@ class Display(unittest.TestCase):
 
     def test_swiftbar_uses_new_kinds(self):
         live.record_run(self.run_rec(prior=2))
-        head = live.render_swiftbar().splitlines()[0]
-        self.assertIn(":checkmark.seal.fill:", head)
-        self.assertIn(f"sfcolor2={live.KINDS['resolved']['hex']}", head)
         live.record_run(self.run_rec(confirm=True, blocking=1, prior=2))
-        head = live.render_swiftbar().splitlines()[0]
-        self.assertIn(":xmark.octagon.fill:", head)                    # unresolved is the code axis: ✗, red
-        self.assertIn(f"sfcolor2={live.CODE['blocked']['hex']}", head)
+        out = live.render_swiftbar()
+        self.assertIn(f"✓ Issues resolved: all 2 fixed and re-checked · blocking | color={live.CODE['resolved']['hex']}", out)
+        self.assertIn(f"✗ Unresolved: 1 issue still open after 2 fix rounds · blocking | color={live.CODE['blocked']['hex']}",
+                      out)                                     # unresolved is the code axis: ✗, red
         self.assertEqual(live.KINDS["unresolved"]["icon"], "✗")
         self.assertEqual(live.KINDS["resolved"]["label"], "Issues resolved")
 
@@ -425,7 +423,7 @@ class Display(unittest.TestCase):
         live.record_run(self.run_rec(reviewers=[], reason="reverted"))
         live.record_run(self.run_rec(reviewers=[], reason="no reviewers configured"))
         self.assertIn("Reviews today: 0", live.render_watch())
-        self.assertTrue(live.render_swiftbar().startswith(":person.2.fill: :xmark.square.fill: 0 | "))
+        self.assertTrue(live.render_swiftbar().startswith(":person.2.fill: ■ | "))
         live.record_run(self.run_rec())
         self.assertIn("Reviews today: 1", live.render_watch())
 

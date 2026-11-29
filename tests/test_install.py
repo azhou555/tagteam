@@ -76,8 +76,9 @@ class Install(unittest.TestCase):
             self.assertIn(["open", "-g", install.SWIFTBAR_ENABLE], [c.args[0] for c in run.call_args_list])
             self.assertIn("<swiftbar.hideDisablePlugin>true", plugin.read_text())
             self.assertTrue(os.access(plugin, os.X_OK))
-            out = subprocess.run([str(plugin)], capture_output=True, text=True).stdout
-            self.assertRegex(out.splitlines()[0], r"^:person\.2\.fill: :[a-z.]+: ")
+            out = subprocess.run([str(plugin)], capture_output=True, text=True,
+                                 env={**os.environ, "HOME": str(pathlib.Path(tempfile.mkdtemp()))}).stdout
+            self.assertRegex(out.splitlines()[0], r"^:person\.2\.fill:( |$)")
             self.assertIn("Open live view (tagteam watch)", out)
             install.uninstall()
             self.assertFalse(plugin.exists())
