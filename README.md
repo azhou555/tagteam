@@ -203,7 +203,7 @@ could take (`▲ code/tests not reviewed: no eligible reviewer`) is not retried.
 only when it covered one of the finding's slots on the finding's file. A finding on a file the review didn't
 look at stays open, and a blocker nobody re-checked still blocks the fix round when another reviewer did return
 a verdict. When no reviewer returns one, the hook fails open as everywhere else (`■ not reviewed │ ✗ 1 open`):
-the blocker stays open, a blocked plan keeps it for its next try, and the next change re-checks it. Only a fully
+the blocker stays open, a blocked plan keeps it for its next try in the same turn (plan findings reset at each new prompt, as before), and the next change re-checks it. Only a fully
 covered verdict is remembered for the same diff.
 
 Open issues carry over to the next prompt in the same session. A review that finds no blocking issues,
