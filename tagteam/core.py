@@ -417,8 +417,14 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
     pairs = {(f"{k}/{lens}", a["path"]) for k, lens in covered for a in groups[k]}
     reviewed = {os.path.normpath(a["path"]) for a in annotated}
     if covered:                                      # what nobody re-checked stays open, and a blocker still blocks
-        issues += [f for f in s.get("prior") or [] if not _rechecked(f, pairs, reviewed, full)
-                   and not any(verdict.same(f, i) for i in issues)]
+        for f in s.get("prior") or []:
+            if _rechecked(f, pairs, reviewed, full):
+                continue
+            match = next((i for i in issues if verdict.same(f, i)), None)
+            if match is None:
+                issues.append(f)
+            elif verdict.gated([f]):                 # a repeat can't demote a blocker nobody re-checked
+                match["gate"] = "block"
         if verdict.gated(issues) and round_no <= cfg["limits"]["max_rounds_per_turn"]:
             action = "block"
     msg = verdict.message(plan, issues, advisory, round_no, cfg["limits"]["max_rounds_per_turn"], failed)

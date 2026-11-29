@@ -102,7 +102,9 @@ def _assign(groups, cfg, pick, held):
     for kind in ("plan", "design", "code"):
         arts = groups.get(kind)
         if arts:
-            for lens, a in zip(LENSES[kind], pick(kind, needed(kind, arts, cfg["review"], held))):
+            n = needed(kind, arts, cfg["review"], held)
+            lenses = sorted(LENSES[kind][:n], key=lambda lens: [kind, lens] not in [list(h) for h in held])  # owed first
+            for lens, a in zip(lenses, pick(kind, n)):  # a short pool fills the gap
                 plan.setdefault(a, []).append({"kind": kind, "lens": lens, "artifacts": arts})
     return plan
 

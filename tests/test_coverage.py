@@ -5,7 +5,7 @@ from unittest import mock
 
 from tests.helpers import FULL, HookRig, finding, sh, state, use_toml
 
-from tagteam import core, runner
+from tagteam import core, quota, runner, verdict
 
 DOC = "docs/notes.md"
 QUOTA = ('routing.mode = "quota"\nreview.per_change.docs = 1\n'       # agy takes design, copilot code,
@@ -157,6 +157,33 @@ class Coverage(HookRig, unittest.TestCase):
         pathlib.Path(self.repo, "feature.py").write_text("".join(base[:40] + changed[40:]))   # 80 lines: small
         self.stop()
         self.assertEqual(sorted(self.calls[-1]), ["agy", "copilot"])     # code/tests is still owed
+
+    def test_a_retry_with_one_reviewer_left_gives_it_the_owed_slot(self):
+        self.rig(use_toml(["copilot", "agy"]))
+        self.start()
+        pathlib.Path(self.repo, "feature.py").write_text("a = 1\n" * 200)      # large: correctness and tests
+        self.stop(timeout=("agy",))                          # copilot passed correctness, agy's tests timed out
+        with mock.patch.object(quota, "cooling", lambda r: r == "agy"):
+            self.stop()
+        self.assertEqual(list(self.calls[-1]), ["copilot"])
+        self.assertIn("TESTS & EDGE CASES", self.calls[-1]["copilot"])
+        self.assertNotIn("Your lens: CORRECTNESS", self.calls[-1]["copilot"])
+
+    def test_a_repeat_marked_advisory_does_not_demote_an_unrechecked_blocker(self):
+        self.rig(use_toml(["copilot", "agy"]))
+        self.start()
+        pathlib.Path(self.repo, "a.py").write_text("a = 1\n" * 200)
+        general = {"verdict": "changes_requested", "summary": "",
+                   "findings": [finding("blocker", file="", line=None, claim="no tests were added")]}
+        self.assertEqual(self.stop({"copilot": general})["decision"], "block")
+        decide = verdict.decide
+
+        def demoted(*a, **k):                                # e.g. mixed ownership: a fileless repeat advises
+            action, issues, advisory = decide(*a, **k)
+            return "allow", [{**i, "gate": "advise"} for i in issues], advisory
+        with mock.patch.object(verdict, "decide", demoted):
+            out = self.stop({"copilot": general}, timeout=("agy",))
+        self.assertEqual(out.get("decision"), "block")
 
 
 if __name__ == "__main__":
