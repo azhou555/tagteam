@@ -33,11 +33,16 @@ Measured against `~/.tagteam` on 2026-11-28 (373 runs) and this session's transc
 Every surface answers two separate questions, and renders both from one structure:
 
 - **Your code**: the session's outstanding findings (`prior`, open until a verdict closes them) plus the last
-  run's outcome: `passed` · `suggestions` · `blocked` · `unresolved` · `running`. Each finding carries the slots (kind+lens) and paths of the review that raised it, kept through `dedupe`
-  as a set. A verdict may close a finding only when one of its slots was covered on one of its paths this run;
-  a legacy finding with no slot metadata closes only on a fully covered verdict. Uncovered changes are not
-  absorbed either: a partial allow keeps the review point (like `hold`) for the uncovered paths, so the next
-  Stop reviews them even when nothing changed since. A verdict may close only the
+  run's outcome: `passed` · `suggestions` · `blocked` · `unresolved` · `running`. Each finding is attributed by its file, before `dedupe`: the file's kind (classification gives every path
+  exactly one of code, design, plan) and the lenses the raising reviewer held for that kind form its slots, so
+  a reviewer that held code/correctness and design/design tags a design-file finding design/design only. It is
+  stored as (slot, path) pairs, kept as a set through `dedupe`. A verdict closes a finding only when one of its
+  (slot, path) pairs was covered this run. A finding with no file, a file outside the reviewed paths, or no
+  slot metadata (legacy) closes only on a fully covered verdict. Uncovered changes are not
+  absorbed either: a partial allow keeps the review point (like `hold`) and persists the uncovered
+  (slot, path) pairs in the session. The next Stop routes those slots on those paths in addition to whatever
+  its own diff needs, even if nothing changed or the diff dropped to a lower tier, and only covered slots
+  are dropped from the list. A verdict may close only the
   findings its covered assignments rechecked, and only a fully covered verdict goes in the verdict cache (today
   `limits.remember` caches any verdict, so a same-digest Stop after a partial allow skips the missing review). Today `core._review` replaces `prior` with the merged findings whenever
   any reviewer returns, so a design suggestion on a changed file disappears when the design reviewer failed and
@@ -143,7 +148,9 @@ The menu bar is where detail lives, since it stays out of the agent's interface.
 problem, then the code state (`■ · ✗ 2`), or just the person icon when all is well. Dropdown, in order:
 1. Problems: turn problems with their reasons, then maintenance items (paused, disabled, needs you, hook trust,
    hook errors), each row's click action being its fix.
-2. Open issues (blocking, then not blocking), per session.
+2. Open issues (blocking, then not blocking, then minor notes from the advisory list), per session, uncapped
+   with a submenu per section past 8. Each row opens the full finding (claim, location, evidence, fix),
+   rendered from the run's saved verdict, so findings that never reach the agent are still readable.
 3. Running reviews.
 4. History: reviews today and this week (the counts removed from the status line), recent runs.
 
@@ -166,7 +173,9 @@ Each step ends in a check, and the first one makes the others small:
 0. Fix the partial-review bug above: a verdict closes only findings its covered assignments rechecked, and only
    a fully covered verdict is cached. Regression cases, through the Stop handler: mixed-kind review with one
    kind timing out keeps that kind's suggestion open; a partial allow with no findings followed by an unchanged
-   Stop re-reviews the uncovered slot; one eligible reviewer for a two-slot tier leaves `code/tests` uncovered.
+   Stop re-reviews the uncovered slot; one eligible reviewer for a two-slot tier leaves `code/tests` uncovered;
+   a code-only verdict leaves open a design finding from a mixed-assignment review; a large partial review
+   followed by a smaller diff on the same paths still reruns the outstanding tests slot.
 1. Record reviewer outcomes, routing exclusions and per-kind coverage on the run (`core._review`, `router.route`); then
    `health.problems(run)` with tests over recorded states, including the 47 partial-failure runs.
 2. Glyph table in `live.KINDS` split by axis; status line and completion notice render from (1), with the

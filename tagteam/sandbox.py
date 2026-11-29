@@ -103,9 +103,13 @@ def _worktree(repo, commit):
         raise OSError(f"temp dir {path} is inside the repo")
     try:
         changes.git(repo, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--no-checkout", "--detach", path, commit)
-        _mark(path)
     except (RuntimeError, OSError):
         shutil.rmtree(path, ignore_errors=True)
+        raise
+    try:
+        _mark(path)
+    except (RuntimeError, OSError):          # unmarked, cleanup would never take it: drop the registration now
+        _remove(repo, path)
         raise
     return path
 

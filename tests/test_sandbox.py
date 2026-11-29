@@ -518,6 +518,13 @@ class Hardening(unittest.TestCase):
         self.assertIn("tagteam-review-fresh", names)
         sh(fresh, "git", "status")                               # its registration is intact
 
+    def test_a_worktree_that_cannot_be_marked_is_not_left_registered(self):
+        repo = make_repo()
+        with mock.patch.object(sandbox, "_mark", side_effect=OSError("read-only admin dir")):
+            with self.assertRaises(OSError):
+                sandbox._worktree(repo, "HEAD")
+        self.assertEqual(len(worktrees(repo)), 1)
+
     def test_review_worktrees_are_marked_and_removed(self):
         repo = make_repo()
         with sandbox.checkout(repo, changes.snapshot(repo)) as path:
