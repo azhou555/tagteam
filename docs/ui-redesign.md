@@ -2,7 +2,7 @@
 
 Goal: every message is short, and when tagteam itself is broken you know it at a glance, on every harness.
 
-Status: decided 2026-11-28, being built. Decisions: symbols (`▲`/`■`), findings sent whole, no review count,
+Status: decided 2026-11-28, built on branch `ui/two-axes`. Decisions: symbols (`▲`/`■`), findings sent whole, no review count,
 and as little as possible inside Claude Code: the status line and notices carry only what needs you now, and
 everything else lives in the menu bar.
 
@@ -184,4 +184,4 @@ Each step ends in a check, and the first one makes the others small:
 3. [x] One-line block header (findings unchanged) and once-then-one-line suggestions (`verdict.message`,
    `core.turn_start`).
 4. [x] Menu bar and watch render from (1); doctor's exit code.
-5. Notice-less harnesses: don't spend the once-a-day notice, surface undelivered notices.
+5. [x] Notice-less harnesses: don't spend the once-a-day notice, surface undelivered notices.

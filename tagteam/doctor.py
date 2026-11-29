@@ -193,6 +193,10 @@ def run(probe, clear):
     for who, ps in probs.items():
         for p in ps:
             print(f"{'tagteam':9}{health.line(p)}")
+    seen = health.load().get("noticed") or {}
+    unseen = [k for k, _ in health.needs_you() if k not in seen]
+    if unseen:
+        print(f"{'tagteam':9}▲ no agent has shown you these yet: {', '.join(unseen)}")
     if probe:
         for name in use:
             if name in found and off is not None and name not in off and harnesses.get(name).reviewer:

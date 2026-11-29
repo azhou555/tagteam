@@ -11,7 +11,7 @@ import time
 import traceback
 import uuid
 
-from . import changes, classify, health, ledger, limits, live, quota, router, runner, sandbox, state, verdict
+from . import changes, classify, desktop, health, ledger, limits, live, quota, router, runner, sandbox, state, verdict
 from .adapters import MARKER, HookEvent
 
 BACKGROUND_NEXT = f"{MARKER} ⟳ Reviewing in the background; the result shows at your next prompt (live: tagteam " \
@@ -21,6 +21,21 @@ BACKGROUND_NEXT = f"{MARKER} ⟳ Reviewing in the background; the result shows a
 def _has_status_line(agent):
     from . import harnesses
     return harnesses.get(agent).author.has_status_line
+
+
+def can_notice(ev):
+    """Whether this event's harness shows a notice: Copilot, agy and OpenCode 2.x don't."""
+    from . import harnesses
+    return harnesses.get(ev.agent).author.can_notice and ev.notices
+
+
+def alert(ev, since):
+    """A harness that can't show notices gets the session's turn problem (from a run recorded since `since`) as a
+    desktop notification instead."""
+    last = live.last_run(ev.agent, ev.session_id)
+    lines = [health.line(p) for p in health.problems(last, maintenance=False)] if last and last["ts"] >= since else []
+    if lines:
+        desktop.alert(ev.agent, ev.session_id, " · ".join(lines))
 
 
 def _session_file(ev):
@@ -700,6 +715,7 @@ def background(path, alarm=False):
     pathlib.Path(path).unlink(missing_ok=True)
     if not job:
         return
+    since = time.time()
     cfg, s, ev = job["cfg"], job["session"], HookEvent(**job["ev"])
     if alarm:
         signal.alarm(int(cfg["review"]["deadline_s"]) + 120)
@@ -711,7 +727,9 @@ def background(path, alarm=False):
     if confirm_round and open_issues is not None:  # the last word on the blocking cycle: what's left stays a suggestion
         open_issues = verdict.demote(open_issues)
     verdict_in = open_issues is not None and (run_dir is not None or msg)   # not: no verdict, or already reviewed
-    notice = msg if msg and action != "block" and not _has_status_line(ev.agent) else None   # a blocker blocks instead
+    notice = msg if msg and action != "block" and not _has_status_line(ev.agent) and can_notice(ev) else None
+    if not can_notice(ev):                           # a blocker blocks instead of a notice
+        alert(ev, since)
     covered = (run_dir is not None or open_issues is not None) and not owed   # not stopped, nothing owed: else
     if not (verdict_in or notice or covered or owed):                         # it is left for the next Stop
         return

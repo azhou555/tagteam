@@ -34,6 +34,10 @@ core._detach = _no_detach                            # a detached child has no s
 HEAL_LAUNCHES = []
 heal._launch = lambda: HEAL_LAUNCHES.append(1)       # a detached heal tick would probe real reviewers
 os.environ["TAGTEAM_NO_HEAL"] = "1"                  # ...and so would one from a hook run in a subprocess
+from tagteam import desktop  # noqa: E402
+DESKTOP = []
+desktop.SEND = lambda title, text: DESKTOP.append(text)   # no test pops a real notification
+os.environ["TAGTEAM_NO_DESKTOP"] = "1"               # ...nor does a hook run in a subprocess
 
 _run = unittest.TestCase.run
 
@@ -42,6 +46,7 @@ def _clean_run(self, result=None):
     """Every test starts with an empty state dir and no user config, so reservations, failure counts and
     cooldowns never leak between tests or modules."""
     shutil.rmtree(pathlib.Path(TMP_HOME) / "state", ignore_errors=True)
+    DESKTOP.clear()
     (pathlib.Path(TMP_HOME) / "config.toml").unlink(missing_ok=True)
     config._legacy_noted = False
     return _run(self, result)

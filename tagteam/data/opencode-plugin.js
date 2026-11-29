@@ -113,7 +113,7 @@ async function server({ client, directory }) {
 }
 
 // OpenCode 2.x calls setup(). A fix round sent with session.prompt keeps the session's own agent and model. A server
-// plugin has no toast here, so notices are dropped.
+// plugin has no toast here, so each payload says `major: 2` and tagteam raises a desktop notification instead.
 async function setup(ctx) {
   if (process.env.TAGTEAM_DEPTH) return
   const directory = ctx.location.directory
@@ -133,7 +133,7 @@ async function setup(ctx) {
 
   async function turnEnd(id) {
     const turn = turns.get(id)
-    const reply = await call("turn-end", { sessionID: id, cwd: directory })
+    const reply = await call("turn-end", { sessionID: id, cwd: directory, major: 2 })
     if (reply.decision !== "block" || !reply.reason || turns.get(id) !== turn) return   // the user moved on
     await ctx.session.prompt({ sessionID: id, text: reply.reason })
   }
@@ -144,7 +144,7 @@ async function setup(ctx) {
       if ((await root(id)) !== id) return
       const prompt = event.prompt.text
       if (!prompt.trimStart().startsWith(MARKER)) turns.set(id, (turns.get(id) || 0) + 1)
-      const reply = await call("turn-start", { sessionID: id, cwd: directory, prompt })
+      const reply = await call("turn-start", { sessionID: id, cwd: directory, prompt, major: 2 })
       const context = reply.hookSpecificOutput?.additionalContext
       if (context) await ctx.session.synthetic({ sessionID: id, text: context, resume: false })   // lands before the prompt
     } catch {}
@@ -152,7 +152,8 @@ async function setup(ctx) {
   await ctx.tool.hook("execute.after", async (event) => {
     try {
       if (!WRITES.has(event.tool)) return
-      await call("touch", { sessionID: await root(event.sessionID), cwd: directory, tool: event.tool, args: event.input })
+      await call("touch", { sessionID: await root(event.sessionID), cwd: directory, tool: event.tool, args: event.input,
+                            major: 2 })
     } catch {}
   })
   // An interrupted turn (the user stopped it) ends unreviewed, like Claude's Esc; the next prompt is reviewed again.

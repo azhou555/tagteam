@@ -119,7 +119,9 @@ def _on_review(run):
         if not cmd:
             return
         kind = outcome(run)[0]
-        env = {**os.environ, "TAGTEAM_OUTCOME": kind, "TAGTEAM_SUMMARY": summary(run),
+        problems = ";".join(f"{p.level}:{p.who}:{p.what}".replace(";", ",")
+                            for p in health.problems(run, maintenance=False))
+        env = {**os.environ, "TAGTEAM_OUTCOME": kind, "TAGTEAM_SUMMARY": summary(run), "TAGTEAM_PROBLEMS": problems,
                "TAGTEAM_MODE": run.get("mode", "block"), "TAGTEAM_AUTHOR": run.get("author", ""),
                "TAGTEAM_DEPTH": "1"}
         p = subprocess.Popen(["sh", "-c", cmd], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
@@ -370,6 +372,11 @@ def problems(now=None):
     return turn + [(None, None, p) for p in health.problems(now=now)]
 
 
+def last_run(agent, session_id, now=None):
+    """The session's latest run as status.json rolled it up, or None."""
+    return _load_status(now or time.time())["sessions"].get(f"{agent}:{session_id}")
+
+
 def short(p):
     """A turn problem in at most three words: `not reviewed`, `code/tests not reviewed`, `copilot disabled`."""
     if p.what.startswith("not reviewed"):
@@ -384,7 +391,7 @@ def segment(agent, session_id, now=None, color=False):
     now = now or time.time()
     paint = Paint(color)
     running = [r for r in active(now) if r["author"] == agent and r["session_id"] == session_id]
-    last = _load_status(now)["sessions"].get(f"{agent}:{session_id}")
+    last = last_run(agent, session_id, now)
     sess = state.read_json(state.path("sessions", f"{limits.safe_session_key(agent, session_id)}.json")) or {}
     prior = [f for f in sess.get("prior") or [] if isinstance(f, dict)]
     blocking = [f for f in prior if f.get("gate", "block") == "block"]

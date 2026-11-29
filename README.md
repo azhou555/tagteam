@@ -225,6 +225,12 @@ status line shows `✓` or `● N`). It prints one line only for a turn problem,
 `[tagteam] ▲ design not reviewed: agy timed out`. Agents without that status line (Codex) get a one-line
 result too: `[tagteam] ✓ passed`.
 
+Copilot, agy and OpenCode 2.x can't show tagteam anything at the end of a turn. There a turn problem, or a
+hook that failed before it could review (a config error, a crash), raises a desktop notification instead
+(`osascript` on macOS, `notify-send` on Linux when installed), at most one per agent session an hour. The
+once-a-day notice of what needs you is only spent where an agent shows it; `tagteam doctor` names the items
+no agent has shown yet.
+
 **Menu bar (macOS).** With [SwiftBar](https://github.com/swiftbar/SwiftBar) installed
 (`brew install --cask swiftbar`), `install` adds a menu bar item covering every agent, updated every second.
 The detail lives here, out of the agents' way. The title is the sage two-person icon, then the worst problem
@@ -277,8 +283,10 @@ Defaults work with no config beyond the reviewer list. Put your changes in `~/.t
 **Review notifications.** Set `hooks.on_review` to a shell command and tagteam starts it, detached, each
 time a review is recorded, including skipped and interrupted ones. The command gets the run as JSON on
 stdin, with two extra fields: `outcome` (`passed`, `blocked`, `resolved`, `unresolved`, `unreviewed`,
-`failed`, `interrupted`, `suggestions`) and `summary` (the status-line text). The same two values are in the
-environment as `TAGTEAM_OUTCOME` and `TAGTEAM_SUMMARY`, `TAGTEAM_MODE` is `block` or `advise` (`advise`:
+`failed`, `interrupted`, `suggestions`) and `summary` (the run's one-line result). The same two values are in
+the environment as `TAGTEAM_OUTCOME` and `TAGTEAM_SUMMARY`. `TAGTEAM_PROBLEMS` holds the turn's tagteam
+problems as `level:who:what` items joined by `;` (`degraded:code/tests:not reviewed: agy timed out (240s)`),
+empty when there are none. `TAGTEAM_MODE` is `block` or `advise` (`advise`:
 a background review), `TAGTEAM_AUTHOR` is the agent whose turn was reviewed, and `TAGTEAM_DEPTH` is set, so an
 agent the command starts is not reviewed. tagteam never waits for the command, and a failure is only logged.
 Only `~/.tagteam/config.toml` can set it. For example, a macOS notification when a background review finishes

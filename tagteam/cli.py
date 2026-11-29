@@ -8,7 +8,7 @@ import sys
 import time
 import traceback
 
-from . import adapters, config, core, doctor, harnesses, heal, health, install, live, quota, state
+from . import adapters, config, core, desktop, doctor, harnesses, heal, health, install, live, quota, state
 
 
 def hook(agent, phase):
@@ -31,12 +31,19 @@ def hook(agent, phase):
             cfg = config.load(repo)
         except config.ConfigError as e:
             state.log("config error, not reviewing", agent=agent, phase=phase, error=str(e))
-            notice = {"action": "allow", "message": f"{adapters.MARKER} {health.GLYPH['broken']} not reviewed: config error, see tagteam.log"}
+            text = f"{health.GLYPH['broken']} not reviewed: config error, see tagteam.log"
+            if ev.phase in ("turn-end", "plan-gate") and not core.can_notice(ev):
+                desktop.alert(agent, ev.session_id, text)
+            notice = {"action": "allow", "message": f"{adapters.MARKER} {text}"}
             print(adapters.encode(agent, ev.phase, notice if ev.phase in ("turn-end", "plan-gate") else None))
             return
+        since = time.time()
         verdict = core.HANDLERS[ev.phase](ev, cfg)
-        if ev.phase == "turn-end" and verdict and verdict.get("action") == "allow" and verdict.get("message"):
-            verdict = {**verdict, "message": verdict["message"] + _notice()}
+        if not core.can_notice(ev):                  # nothing shows here: a turn problem goes to the desktop
+            if ev.phase in ("turn-end", "plan-gate"):
+                core.alert(ev, since)
+        elif ev.phase == "turn-end" and verdict and verdict.get("action") == "allow" and verdict.get("message"):
+            verdict = {**verdict, "message": verdict["message"] + _notice()}   # stamped only when it is shown
         print(adapters.encode(agent, ev.phase, verdict))
         try:
             heal.maybe_start()
@@ -48,6 +55,8 @@ def hook(agent, phase):
             live.note_error()
         except Exception:
             pass
+        desktop.alert(agent, ev.session_id if ev else "", f"{health.GLYPH['broken']} {agent} hook failed, so this "
+                      "turn may not be reviewed → see tagteam.log")     # no agent shows a hook's crash
         print("{}")
 
 

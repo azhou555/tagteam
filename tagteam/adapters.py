@@ -25,6 +25,7 @@ class HookEvent:
     last_message: str = ""
     plan_text: str = ""
     call: dict = None               # {id, agent_id, tool, input}: a tool call the ownership ledger records
+    notices: bool = True            # the harness shows this event's notices (OpenCode 2.x drops them)
 
 
 def extract_paths(tool_input, cwd):

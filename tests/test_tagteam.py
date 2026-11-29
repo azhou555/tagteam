@@ -886,9 +886,23 @@ class OnReview(unittest.TestCase):
         summary = "✗ Changes requested: 1 issue to fix (round 1/2)"
         self.assertEqual(json.loads((out / "run.json").read_text()), {**self.RUN, "outcome": "blocked", "summary": summary})
         env = (out / "env").read_text().splitlines()
-        self.assertEqual([e for e in env if not e.startswith(("TAGTEAM_HOME=", "TAGTEAM_NO_HEAL="))],
+        self.assertEqual([e for e in env if not e.startswith(("TAGTEAM_HOME=", "TAGTEAM_NO_HEAL=", "TAGTEAM_NO_DESKTOP="))],
                          ["TAGTEAM_AUTHOR=claude", "TAGTEAM_DEPTH=1", "TAGTEAM_MODE=block", "TAGTEAM_OUTCOME=blocked",
-                          f"TAGTEAM_SUMMARY={summary}"])
+                          "TAGTEAM_PROBLEMS=", f"TAGTEAM_SUMMARY={summary}"])
+
+    def test_problems_reach_the_command_beside_an_unchanged_outcome(self):
+        out = pathlib.Path(tempfile.mkdtemp())
+        self.on_review(f"env | grep ^TAGTEAM_ > {out}/env.tmp; mv {out}/env.tmp {out}/env")
+        live.record_run({**self.RUN, "ts": time.time(), "action": "allow", "blocking": 0, "assignments": [
+            {"kind": "code", "lens": "correctness", "reviewer": "copilot", "outcome": "ok"},
+            {"kind": "code", "lens": "tests", "reviewer": "agy", "outcome": "timeout", "seconds": 240}]})
+        for _ in range(100):
+            if (out / "env").exists():
+                break
+            time.sleep(0.05)
+        env = (out / "env").read_text().splitlines()
+        self.assertIn("TAGTEAM_PROBLEMS=degraded:code/tests:not reviewed: agy timed out (240s)", env)
+        self.assertIn("TAGTEAM_OUTCOME=passed", env)
 
     def test_nothing_runs_when_unset_or_backfilling(self):
         with mock.patch("subprocess.Popen") as popen:
