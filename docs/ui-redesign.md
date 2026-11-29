@@ -30,10 +30,21 @@ Measured against `~/.tagteam` on 2026-11-28 (373 runs) and this session's transc
 
 Every surface answers two separate questions, and renders both from one structure:
 
-- **Your code** (from the last run): `passed` · `suggestions` · `blocked` · `unresolved` · `running`.
-- **tagteam itself**: a list of `Problem(level, who, what, fix)`, built in one place (`health.problems()`) from
-  health.json, disabled.json, cooldowns, Codex hook trust, hook errors, and the last run's per-reviewer failures.
-  `level` is `degraded` (reviews still run, with less coverage) or `broken` (this turn wasn't reviewed).
+- **Your code**: the session's outstanding findings (`prior`, open until a verdict closes them) plus the last
+  run's outcome: `passed` · `suggestions` · `blocked` · `unresolved` · `running`.
+- **tagteam itself**: a list of `Problem(level, scope, who, what, fix)`, built in one place
+  (`health.problems(run=None)`). Scope decides the level:
+  - **This turn** (from the caller's run: the session's run for the status line, the latest run for watch and the
+    menu bar). `broken` (`■`) only when the turn got no usable verdict. `degraded` (`▲`) when a reviewer it was
+    assigned failed or was excluded and others still reviewed.
+  - **Maintenance** (from health.json, disabled.json, cooldowns, Codex hook trust, hook errors): shown apart from
+    the turn, as `▲`, because an agy login failure costs nothing to a session that never routes to agy.
+    An item clears once the source says healthy again; a turn-scoped item goes with its run.
+- **Reasons come from the run, not from today's health.** A health snapshot can't say why a reviewer was missing
+  an hour ago. The run records, at the point of decision, each assigned reviewer's outcome (`ok`, `timeout` with
+  seconds, `auth`, `error`) and each routing exclusion (`paused`, `disabled`, `quota reserve`, `not installed`,
+  `demoted`). Today `router.route()` collapses these into "no listed reviewer is available" and timeouts live
+  only in history.jsonl. Older runs without the fields render a generic reason.
 
 Glyphs split by axis and are never reused across them:
 
@@ -58,7 +69,9 @@ proposed: tagteam ■ agy: log in · ▲ 2 hook errors │ ✗ 2 open · 37m
 healthy:  tagteam ✓ passed · 2m
 ```
 
-The today count moves to watch and the menu bar. A result older than a day drops out.
+The today count moves to watch and the menu bar. `✗ 2 open` comes from the session's outstanding findings,
+so it stays as long as they're open. Only the last run's text and age (`37m`) drop out after a day.
+Turn problems sit left of `│`; maintenance items follow them, so truncation cuts history before problems.
 
 ### Completion notice (all harnesses that show one)
 
@@ -84,7 +97,8 @@ Keep what the author needs to fix correctly: the claim, the location, and the ev
 
 ### Open suggestions at the next prompt
 
-Send the full items once. While they stay open, later prompts get one line:
+Send each item in full once, tracked per issue digest in the session file. A prompt with no new items gets one
+line; any newly opened or newly demoted item is sent in full, with the already-sent ones still one line:
 
 ```
 [tagteam] ● 2 open suggestions (rubric_eval.py:150, sandbox.py:59), not blocking; details sent earlier.
@@ -92,10 +106,15 @@ Send the full items once. While they stay open, later prompts get one line:
 
 ### Harnesses with no notice channel (Copilot, agy, OpenCode 2.x)
 
-tagteam can't show them anything at Stop. So:
-- `health.notice()` stamps a warning as shown only when the harness can show it.
-- Broken problems go to the menu bar title, which every harness shares.
-- `doctor` lists the undelivered notices.
+tagteam can't show them anything at Stop. Copilot and agy can't take added context at the next prompt either,
+and OpenCode 2.x drops `notice()`. Today `opencode.AUTHOR.can_notice` is `True` for every version, and
+`cli.hook` attaches `_notice()` only to an allow with a message.
+- `can_notice` becomes per version: OpenCode reports its major version to the plugin, and 2.x is notice-less.
+- `health.notice()` stamps a warning as shown only when the harness showed it.
+- A `broken` turn on a notice-less harness raises a desktop notification (`osascript` on macOS, `notify-send` on
+  Linux when present), at most one per session per hour. This is the only channel that works without SwiftBar.
+- Otherwise: the menu bar title where SwiftBar is installed, and `tagteam watch` as the documented live view.
+  `doctor` lists undelivered notices.
 
 ### Menu bar
 
@@ -108,11 +127,17 @@ history. Health rows that are all `ok` are hidden.
 A reviewer whose health isn't `ok` gets `▲`/`■` with its reason, not `✓`. Unapproved or stale Codex hooks and
 any needs-you item set exit code 1.
 
+### `hooks.on_review`
+
+`TAGTEAM_OUTCOME` keeps its current values (the code axis). A new `TAGTEAM_PROBLEMS` carries the turn's problems
+as `level:who:what` items joined by `;`, empty when none, so existing scripts keep working.
+
 ## Order of work
 
 Each step ends in a check, and the first one makes the others small:
 
-1. `health.problems()` plus tests over recorded states, including the 47 partial-failure runs.
+1. Record reviewer outcomes and routing exclusions on the run (`core._review`, `router.route`); then
+   `health.problems(run)` with tests over recorded states, including the 47 partial-failure runs.
 2. Glyph table in `live.KINDS` split by axis; status line and completion notice render from (1).
 3. Block message and once-then-one-line suggestions (`verdict.message`, `core.turn_start`).
 4. Menu bar and watch render from (1); doctor's exit code.
