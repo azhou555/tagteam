@@ -41,24 +41,31 @@ class Production(unittest.TestCase):
         commit(self.repo, BODY, "base", now - 3000)
         bad = BODY[:4] + ["    value_5 = compute_step_5(value_3)"] + BODY[5:]
         intro = commit(self.repo, bad, "intro", now - 2000)
-        git(self.repo, "checkout", "-q", "-b", "snap")
-        commit(self.repo, EXTRA + bad, "tagteam-review", now - 1000)       # what a real review saw
-        git(self.repo, "checkout", "-q", "main")
-        git(self.repo, "branch", "-q", "-D", "snap")                      # unreachable, as tagteam leaves it
+        self.bad, self.now = bad, now
+        self.snapshot(EXTRA + bad)                                          # what a real review saw
         fix = commit(self.repo, BODY, "fix", now + 1000)
         self.case = {"intro": intro, "fix": fix, "truth": [{"file": "f.py", "start": 5, "end": 5}]}
         self.runs = pathlib.Path(tempfile.mkdtemp(), "state", "runs")
         self.records = []
         rr._SNAPSHOTS.clear()
 
-    def run_dir(self, name, line, record, verdict=True, prompt=True, raw=None):
+    def snapshot(self, lines):
+        """An unreachable tagteam-review commit of f.py, as tagteam leaves one."""
+        head = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "checkout", "-q", "--detach")
+        sha = commit(self.repo, lines, "tagteam-review", self.now - 1000)
+        git(self.repo, "checkout", "-q", "main")
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), head)
+        return sha
+
+    def run_dir(self, name, line, record, verdict=True, prompt=True, raw=None, request=None, findings=True):
         d = self.runs / (time.strftime("%Y%m%dT%H%M%S") + f"-{name}")
         (d / "codex-x").mkdir(parents=True)
-        (d / "request.json").write_text(json.dumps({"repo": self.repo}))
+        (d / "request.json").write_text(json.dumps({"repo": self.repo, **(request or {})}))
         f = {"severity": "major", "file": "f.py", "line": line, "claim": f"{name} claim", "reviewer": "codex"}
         if verdict:
-            (d / "verdict.json").write_text(json.dumps({"action": "block", "blocking": [f], "suggestions": [],
-                                                        "advisory": []}))
+            (d / "verdict.json").write_text(json.dumps({"action": "block", "blocking": [f] if findings else [],
+                                                        "suggestions": [], "advisory": []}))
         if prompt:
             (d / "codex-x" / "prompt.txt").write_text("### f.py (modified, 20 lines changed)\n" +
                                                        "\n".join("+" + l for l in EXTRA) + "\n")
@@ -89,6 +96,20 @@ class Production(unittest.TestCase):
                      verdict=False, raw=25)
         self.run_dir("interrupted", 25, {"action": "allow", "reason": "interrupted"})
         self.assertEqual([f["claim"] for f in self.findings()], ["final claim"])
+
+    def test_no_readable_verdict_is_unknown_but_an_empty_verdict_is_a_miss(self):
+        self.run_dir("elsewhere", 25, {"action": "block"}, request={"repo": tempfile.mkdtemp()})
+        self.assertIsNone(rr.production(self.case, self.runs, self.repo))
+        self.run_dir("clean", 25, {"action": "allow"}, findings=False)
+        self.assertEqual(self.findings(), [])
+
+    def test_tied_snapshots_go_to_the_judge_unless_the_run_names_one(self):
+        other = self.snapshot(EXTRA + EXTRA[:5] + self.bad)       # holds the prompt's lines too: a tie
+        self.run_dir("tie", 30, {"action": "block"})
+        self.run_dir("named", 30, {"action": "block"}, request={"snapshot": other})
+        named, tie = sorted(self.findings(), key=lambda f: f["claim"])
+        self.assertEqual((tie["line_at_intro"], tie["cand"]), (None, True))
+        self.assertEqual((named["line_at_intro"], named["cand"]), (5, True))
 
     def test_missing_history_and_unjudged_candidates_are_unknown(self):
         self.assertIsNone(rr.production(self.case, self.runs / "nowhere", self.repo))

@@ -113,6 +113,15 @@ def rewrite(prompt, rubric, old_root, new_root):
 
 def _snapshot_commit(case):
     """The review-time snapshot commit if git still has it (unreachable `tagteam-review` commits), else None."""
+    best, score = None, 0.0
+    for c, s in snapshot_scores(case):
+        if s > score:
+            best, score = c, s
+    return best if score >= 0.95 else None
+
+
+def snapshot_scores(case):
+    """[(unreachable `tagteam-review` commit, share of the prompt's added lines it holds)], in fsck order."""
     repo = case["repo"]
     fsck = changes.git(repo, "fsck", "--unreachable", "--no-reflogs", check=False)
     shas = [l.split()[2] for l in fsck.splitlines() if l.startswith("unreachable commit")]
@@ -126,17 +135,15 @@ def _snapshot_commit(case):
         chunk = case["prompt"][m.end(): nxt.start() if nxt else len(case["prompt"])]
         added[rel] = [l[1:].strip() for l in chunk.split("\n") if l.startswith("+") and not l.startswith("+++")
                       and len(l.strip()) > 8]
-    best, score = None, 0.0
+    out = []
     for c in cands:
         hit = total = 0
         for rel, want in added.items():
             text = changes.git(repo, "show", f"{c}:{rel}", check=False)
             hit += sum(w in text for w in want)
             total += len(want)
-        s = hit / total if total else 0
-        if s > score:
-            best, score = c, s
-    return best if score >= 0.95 else None
+        out.append((c, hit / total if total else 0))
+    return out
 
 
 def _run_variant(case_dir, case, variant, rubric, cwd, opts):

@@ -383,12 +383,17 @@ def to_intro(repo, rev, intro, path, line):
 _SNAPSHOTS = {}
 
 
-def _snapshot(run_dir, repo):
-    """The tagteam-review snapshot a real run reviewed, matched from a saved prompt; None when git no longer has it."""
+def _snapshot(run_dir, repo, request):
+    """The snapshot a real run reviewed: the id the run recorded, else the one tagteam-review commit that holds
+    its saved prompt's added lines. None when git no longer has it or more than one matches equally well."""
+    if request.get("snapshot"):
+        return request["snapshot"]
     if run_dir not in _SNAPSHOTS:
         prompts = sorted(run_dir.glob("*/prompt.txt"))
-        _SNAPSHOTS[run_dir] = rubric_eval._snapshot_commit(
-            {"repo": str(repo), "prompt": prompts[0].read_text()}) if prompts else None
+        scores = rubric_eval.snapshot_scores({"repo": str(repo), "prompt": prompts[0].read_text()}) if prompts else []
+        top = max((s for _, s in scores), default=0)
+        best = [c for c, s in scores if s == top]
+        _SNAPSHOTS[run_dir] = best[0] if top >= 0.95 and len(best) == 1 else None
     return _SNAPSHOTS[run_dir]
 
 
@@ -401,33 +406,37 @@ def _finished(runs):
 
 def production(case, runs=REAL_RUNS, repo=MAIN_CHECKOUT):
     """{"meta", "result"} like a replay slot: the findings that tagteam's finished real reviews of this repo reported
-    between the introducing commit's parent and the fix; None when there is no run history to read. A finding in a
-    ground-truth file is renumbered into the introducing commit. It is a candidate (`cand`) when it lands in the
-    window, when its line changed since that commit, or when the reviewed snapshot is gone: the judge decides."""
+    between the introducing commit's parent and the fix; None (unknown) when no such verdict could be read. A
+    finding in a ground-truth file is renumbered into the introducing commit. It is a candidate (`cand`) when it
+    lands in the window, when its line changed since that commit, or when the reviewed snapshot is gone or
+    ambiguous: the judge decides."""
     if not runs.is_dir():
         return None
     t0, t1 = (int(changes.git(repo, "log", "-1", "--format=%ct", s)) for s in (f"{case['intro']}^", case["fix"]))
-    found = []
+    found, read = [], 0
     for run_id in sorted(_finished(runs)):
         d = runs / run_id
         try:
             if not t0 <= time.mktime(time.strptime(run_id[:15], "%Y%m%dT%H%M%S")) <= t1:
                 continue
-            if os.path.realpath(json.loads((d / "request.json").read_text()).get("repo") or "") != \
-                    os.path.realpath(repo):
+            request = json.loads((d / "request.json").read_text())
+            if os.path.realpath(request.get("repo") or "") != os.path.realpath(repo):
                 continue
             v = json.loads((d / "verdict.json").read_text())
         except (OSError, ValueError):
             continue
+        read += 1
         for f in (v.get("blocking") or []) + (v.get("suggestions") or []) + (v.get("advisory") or []):
             hit = next((h["file"] for h in case["truth"] if str(f.get("file") or "").endswith(h["file"])), None)
             f = {**f, "file": hit or f.get("file") or "", "by": f.get("reviewer") or "", "run": run_id}
             if hit:
-                snap = _snapshot(d, repo)
+                snap = _snapshot(d, repo, request)
                 line = f["line"] if isinstance(f.get("line"), int) else None
                 f["line_at_intro"] = to_intro(repo, snap, case["intro"], hit, line) if snap and line else None
                 f["cand"] = f["line_at_intro"] is None or in_window(case, {**f, "line": f["line_at_intro"]})
             found.append(f)
+    if not read:
+        return None
     return {"meta": {"duration": None}, "result": {"findings": found}, "reads": None, "work": ""}
 
 
