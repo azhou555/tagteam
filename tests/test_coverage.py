@@ -4,7 +4,7 @@ import pathlib
 import unittest
 from unittest import mock
 
-from tests.helpers import FULL, HookRig, finding, sh, state, use_toml
+from tests.helpers import FULL, HookRig, finding, make_repo, sh, state, use_toml
 
 from tagteam import cli, core, quota, runner, verdict
 
@@ -376,6 +376,27 @@ class Coverage(HookRig, unittest.TestCase):
         self.edit(doc=False)
         self.stop()
         self.assertEqual([f["file"] for f in self.session()["prior"]], ["link.py"])
+
+    def test_a_dismissed_major_spelled_with_dot_slash_stays_closed(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion()})
+        self.dismiss("feature.py:3")
+        self.start()
+        pathlib.Path(self.repo, "feature.py").write_text("b = 1\n" * 200)     # large: blocking
+        self.assertNotIn("decision", self.stop({"copilot": self.suggestion(file="./feature.py")}))
+        self.assertEqual(self.session()["prior"], [])
+
+    def test_dismissals_stay_with_their_repo(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion()})
+        self.dismiss("feature.py:3")
+        other = make_repo()
+        self.run_hook("claude", "x", {**self.claude("UserPromptSubmit", prompt="elsewhere"), "cwd": other})
+        self.assertEqual(self.session()["dismissed"], [])
 
 
 if __name__ == "__main__":

@@ -82,7 +82,7 @@ def turn_start(ev, cfg):
             "carried": bool(prior), "owed": prev.get("owed"), "plan_rounds": 0, "plan_prior": [],
             "outside_touched": [p for p in touched if not changes.in_repo(p, repo)], "reverted_prior": [],
             "uncovered": prev.get("uncovered") or [] if keep else [],
-            "dismissed": prev.get("dismissed") or [],
+            "dismissed": prev.get("dismissed") or [] if prev.get("repo") == repo else [],   # declined in this repo
             "sent": sorted({verdict.key(f) for f in advise}),
         })
     if advise:
@@ -171,6 +171,8 @@ def _unsandbox(result, work):
         for k in ("file", "claim", "evidence", "suggested_fix"):
             for root in roots:
                 f[k] = swap_root(f[k], root, "")
+        if f["file"]:                                # ./a.py and a.py are one file
+            f["file"] = os.path.normpath(f["file"])
 
 
 def completion(run):
@@ -408,9 +410,8 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
         return "allow", completion(run), None, None, None
     results = {r: res for r, (_, res) in outcomes.items()}
     for r, res in results.items():
-        if res and works[r] != (repo or ev.cwd):
-            _unsandbox(res, works[r])
-        if res:                                      # repo paths now: a declined suggestion returns only as a blocker
+        if res:                                      # one spelling per file, then a declined suggestion returns
+            _unsandbox(res, works[r])                # only as a blocker
             res["findings"] = _declined(res["findings"], s.get("dismissed"))
         if res:
             _attribute(res["findings"], plan[r])
