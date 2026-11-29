@@ -430,7 +430,8 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
         owed = [p for p in owed if tuple(p) not in before]
     action, issues, advisory = verdict.decide(results, cfg, round_no, mode, s.get("prior") or [], owned)
     reviewed = {os.path.normpath(a["path"]) for a in annotated}
-    if covered:                                      # what nobody re-checked stays open, and a blocker still blocks
+    reblock = not confirm and round_no <= cfg["limits"]["max_rounds_per_turn"] and verdict.gated(s.get("prior") or [])
+    if covered or reblock:                           # what nobody re-checked stays open, and a blocker still blocks
         for f in s.get("prior") or []:
             if _rechecked(f, pairs, reviewed, full) or _gone(f, repo):
                 continue
@@ -680,13 +681,8 @@ def _turn_end(ev, cfg, lock, fd):
     if run_dir is None and action == "allow" and not open_issues:   # no round spent: diff already passed, or a state-error notice
         return {"action": action, "message": msg} if msg else None
 
-    if open_issues is None:                          # no verdict: what was open stays open, and a blocker
-        open_issues = s.get("prior") or []           # nobody re-checked still blocks the fix round
-        m = cfg["limits"]["max_rounds_per_turn"]
-        if verdict.gated(open_issues) and not confirm and round_no <= m:
-            action = "block"
-            msg = verdict.message({r: None for f in open_issues for r in f.get("reviewers") or []}, open_issues, [],
-                                  round_no, m, []) + ("\n\n" + msg if msg else "")
+    if open_issues is None:                          # no verdict: what was open stays open, even after a confirm
+        open_issues = s.get("prior") or []           # round; the next change re-checks it
     elif confirm:                                    # the last word on the blocking cycle: what's left stays a suggestion
         open_issues = verdict.demote(open_issues)
 
@@ -890,12 +886,8 @@ def _plan_gate(ev, cfg, lock, fd):
         return None
     action, msg, run_dir, open_issues, _ = review(ev, cfg, {**s, "prior": prior}, [art], gate_rounds, "plan-gate",
                                                   lock, confirm, started=started)
-    if open_issues is None and verdict.gated(prior):    # nobody re-checked it: the blocker still stands
+    if open_issues is None:                          # nobody re-checked it: what was open stays open
         open_issues = prior
-        if not confirm:
-            action = "block"
-            msg = verdict.message({r: None for f in prior for r in f.get("reviewers") or []}, prior, [],
-                                  gate_rounds, m, []) + ("\n\n" + msg if msg else "")
 
     def settle(cur):                                 # findings carry only from a block to the next try at the same plan
         cur["plan_rounds"], cur["plan_prior"] = (0, []) if action == "allow" else (gate_rounds, open_issues)

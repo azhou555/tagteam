@@ -506,6 +506,11 @@ class Coverage(HookRig, unittest.TestCase):
         out = self.stop(timeout=("copilot", "agy"))          # round 2: every reviewer times out
         self.assertEqual(out.get("decision"), "block")
         self.assertIn("a() drops the last row", out["reason"])
+        run = self.last_run()                                # the record says what the hook did
+        saved = state.read_json(pathlib.Path(run["dir"]) / "verdict.json") if run.get("dir") else None
+        self.assertEqual((run["action"], run["blocking"], sorted(run["failed"])), ("block", 1, ["agy", "copilot"]))
+        if saved is not None:
+            self.assertEqual([f["claim"] for f in saved["blocking"]], ["a() drops the last row"])
 
 
 if __name__ == "__main__":
