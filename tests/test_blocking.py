@@ -240,7 +240,8 @@ class Background(HookRig, unittest.TestCase):
         self.start()
         self.stop(BUG)
         context = ("[tagteam] ● 1 open suggestion, not blocking; fix when convenient:\n"
-                   "1. [major] feature.py:1: the loop skips the last item  (copilot)\n   Evidence: e\n   Fix: f")
+                   "1. [major] feature.py:1: the loop skips the last item  (copilot)\n   Evidence: e\n   Fix: f\n"
+                   "To decline one, run `tagteam dismiss <file:line> --reason \"...\"`; reviewers see the reason.")
         self.assertEqual(self.start("next"), {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                                                      "additionalContext": context}})
         sent = {"action": "context", "message": context}
@@ -263,7 +264,7 @@ class Background(HookRig, unittest.TestCase):
         self.assertEqual(context.splitlines(), [
             "[tagteam] ● 2 open suggestions, not blocking; fix when convenient:",
             "1. [major] other.py:1: the cache never expires  (copilot)", "   Evidence: e", "   Fix: f",
-            "Also open, sent earlier: feature.py:1"])
+            "Also open, sent earlier: feature.py:1", "To decline one, run `tagteam dismiss <file:line> --reason \"...\"`; reviewers see the reason."])
 
     def test_suggestions_in_a_block_message_count_as_sent(self):
         self.start()

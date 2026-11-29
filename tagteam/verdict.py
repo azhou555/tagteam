@@ -102,4 +102,5 @@ def suggestions(advise, sent):
     if not new:
         return f"{MARKER} ● {n} ({', '.join(map(loc, old))}), not blocking; details sent earlier."
     return "\n".join([f"{MARKER} ● {n}, not blocking; fix when convenient:"] + items(new) + (
-        [f"Also open, sent earlier: {', '.join(map(loc, old))}"] if old else []))
+        [f"Also open, sent earlier: {', '.join(map(loc, old))}"] if old else []) + [
+        "To decline one, run `tagteam dismiss <file:line> --reason \"...\"`; reviewers see the reason."])

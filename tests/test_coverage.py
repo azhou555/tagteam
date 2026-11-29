@@ -5,7 +5,7 @@ from unittest import mock
 
 from tests.helpers import FULL, HookRig, finding, sh, state, use_toml
 
-from tagteam import core, quota, runner, verdict
+from tagteam import cli, core, quota, runner, verdict
 
 DOC = "docs/notes.md"
 QUOTA = ('routing.mode = "quota"\nreview.per_change.docs = 1\n'       # agy takes design, copilot code,
@@ -184,6 +184,79 @@ class Coverage(HookRig, unittest.TestCase):
         with mock.patch.object(verdict, "decide", demoted):
             out = self.stop({"copilot": general}, timeout=("agy",))
         self.assertEqual(out.get("decision"), "block")
+
+    def test_a_second_lens_repeating_a_blocker_cannot_close_it_alone(self):
+        self.rig(use_toml(["copilot", "agy"]))
+        self.start()
+        pathlib.Path(self.repo, "a.py").write_text("a = 1\n" * 200)                 # copilot correctness, agy tests
+        bug = {"verdict": "changes_requested", "summary": "",
+               "findings": [finding("blocker", file="a.py", line=3, claim="a() drops the last row")]}
+        self.assertEqual(self.stop({"copilot": bug})["decision"], "block")
+        pathlib.Path(self.repo, "a.py").write_text("a = 2\n" * 200)
+        self.stop({"agy": bug}, timeout=("copilot",))         # tests repeats it while correctness is out
+        self.start()
+        pathlib.Path(self.repo, "a.py").write_text("a = 3\n" * 200)
+        self.stop(timeout=("copilot",))                      # tests approves; correctness still out
+        self.assertEqual([f["claim"] for f in self.session()["prior"]], ["a() drops the last row"])
+
+    def test_a_short_pool_retry_keeps_owing_the_slot_it_could_not_reach(self):
+        self.rig('review.per_change.large = 3\n' + use_toml(["copilot", "agy", "codex"]))
+        self.start()
+        pathlib.Path(self.repo, "feature.py").write_text("a = 1\n" * 200)
+        self.stop(timeout=("agy", "codex"))                  # correctness passed; tests and design timed out
+        with mock.patch.object(quota, "cooling", lambda r: r != "copilot"):
+            self.stop()                                      # one reviewer: it takes tests
+        self.assertIn("TESTS & EDGE CASES", self.calls[-1]["copilot"])
+        self.start()                                         # the round cap ended that turn; the owed slot carries
+        self.stop()                                          # nothing changed: design is still owed
+        self.assertEqual(len(self.calls), 3)
+        self.assertTrue(any("Your lens: DESIGN" in p for p in self.calls[-1].values()))
+
+    def suggestion(self, claim="the loop skips the last item", file="feature.py"):
+        return {"verdict": "changes_requested", "summary": "", "findings": [finding(file=file, line=3, claim=claim)]}
+
+    def dismiss(self, where, reason="git itself fails in that layout"):
+        with mock.patch("os.getcwd", return_value=self.repo):
+            return cli.main(["dismiss", where, "--reason", reason])
+
+    def test_a_dismissed_suggestion_leaves_the_list_and_reviewers_see_why(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion()})
+        self.assertEqual(len(self.session()["prior"]), 1)
+        self.dismiss("feature.py:3")
+        self.assertEqual(self.session()["prior"], [])
+        self.start()
+        self.assertEqual(self.session()["dismissed"][0]["reason"], "git itself fails in that layout")
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion()})            # raised again as a suggestion: stays dismissed
+        self.assertIn("git itself fails in that layout", self.calls[-1]["copilot"])
+        self.assertEqual(self.session()["prior"], [])
+
+    def test_a_blocker_cannot_be_dismissed(self):
+        self.rig(use_toml(["copilot"]))
+        self.start()
+        self.edit(doc=False)
+        bug = {"verdict": "changes_requested", "summary": "", "findings": [finding("blocker", file="feature.py", line=3)]}
+        self.assertEqual(self.stop({"copilot": bug})["decision"], "block")
+        with self.assertRaises(SystemExit) as e:
+            self.dismiss("feature.py:3")
+        self.assertIn("blocking", str(e.exception.code))
+        self.assertEqual(len(self.session()["prior"]), 1)
+
+    def test_a_suggestion_on_an_ignored_file_closes_at_the_next_review(self):
+        self.rig(use_toml(["copilot"]), small_blocks=False)
+        pathlib.Path(self.repo, ".gitignore").write_text("scratch/\n")
+        pathlib.Path(self.repo, "scratch").mkdir()
+        pathlib.Path(self.repo, "scratch", "x.py").write_text("x = 1\n")
+        self.start()
+        self.edit(doc=False)
+        self.stop({"copilot": self.suggestion(file="scratch/x.py")})
+        self.assertEqual(len(self.session()["prior"]), 1)
+        self.edit(doc=False)
+        self.stop()
+        self.assertEqual(self.session()["prior"], [])
 
 
 if __name__ == "__main__":

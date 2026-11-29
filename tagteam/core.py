@@ -82,6 +82,7 @@ def turn_start(ev, cfg):
             "carried": bool(prior), "owed": prev.get("owed"), "plan_rounds": 0, "plan_prior": [],
             "outside_touched": [p for p in touched if not changes.in_repo(p, repo)], "reverted_prior": [],
             "uncovered": prev.get("uncovered") or [] if keep else [],
+            "dismissed": prev.get("dismissed") or [],
             "sent": sorted({verdict.key(f) for f in advise}),
         })
     if advise:
@@ -232,6 +233,7 @@ def review(ev, cfg, s, artifacts, round_no, run_tag, lock, confirm=False, rebutt
     action, msg, run_dir, open_issues, owed = _review(
         ev, cfg, {**s, "prior": [f for f in s.get("prior") or [] if f not in kept]}, artifacts, round_no, run_tag,
         confirm, rebuttal, _clock() if started is None else started, mode, pinned, owned)
+    kept = [f for f in kept if not _gone(f, s.get("repo"))]
     return action, msg, run_dir, None if open_issues is None else open_issues + kept, owed
 
 
@@ -331,6 +333,7 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
         def ask(r):                                  # intent, replies and findings may quote the real path
             p = runner.build_prompt(r, ev.agent, works[r], s.get("prompt", ""), plan[r], rv["max_diff_chars"],
                                     prior=s.get("prior") or None, author_reply=ev.last_message,
+                                    declined=s.get("dismissed") or None,
                                     git_activity=git_activity)
             return swap_root(p, repo, works[r]) if repo else p
         jobs = {r: ask(r) for r in plan}
@@ -413,18 +416,24 @@ def _review(ev, cfg, s, artifacts, round_no, run_tag, confirm, rebuttal, started
     full = all((a["kind"], a["lens"]) in covered for a in run["assignments"])
     owed = sorted([f"{a['kind']}/{a['lens']}", art["path"]] for a in run["assignments"]
                   if a["reviewer"] and (a["kind"], a["lens"]) not in covered for art in groups[a["kind"]])
-    action, issues, advisory = verdict.decide(results, cfg, round_no, mode, s.get("prior") or [], owned)
     pairs = {(f"{k}/{lens}", a["path"]) for k, lens in covered for a in groups[k]}
+    earlier = [p for p in s.get("uncovered") or [] if any(a["path"] == p[1] for a in groups.get(p[0].split("/")[0], []))]
+    if any(tuple(p) in pairs for p in earlier):     # the retry got through some of what was owed: what a short
+        owed = sorted({tuple(p) for p in owed} | {tuple(p) for p in earlier if tuple(p) not in pairs})   # pool left
+        owed = [list(p) for p in owed]              # stays owed; a retry that got nowhere drops it (▲, not a hold)
+    action, issues, advisory = verdict.decide(results, cfg, round_no, mode, s.get("prior") or [], owned)
+    declined = s.get("dismissed") or []
+    issues = [i for i in issues if verdict.gated([i]) or not any(verdict.same(i, d) for d in declined)]
     reviewed = {os.path.normpath(a["path"]) for a in annotated}
     if covered:                                      # what nobody re-checked stays open, and a blocker still blocks
         for f in s.get("prior") or []:
-            if _rechecked(f, pairs, reviewed, full):
+            if _rechecked(f, pairs, reviewed, full) or _gone(f, repo):
                 continue
             match = next((i for i in issues if verdict.same(f, i)), None)
             if match is None:
                 issues.append(f)
-            elif verdict.gated([f]):                 # a repeat can't demote a blocker nobody re-checked
-                match["gate"] = "block"
+            elif verdict.gated([f]):                 # a repeat can't demote a blocker nobody re-checked, and only
+                match.update(gate="block", pairs=f.get("pairs") or [])   # the slots that raised it can close it
         if verdict.gated(issues) and round_no <= cfg["limits"]["max_rounds_per_turn"]:
             action = "block"
     msg = verdict.message(plan, issues, advisory, round_no, cfg["limits"]["max_rounds_per_turn"], failed)
@@ -479,6 +488,40 @@ def _rechecked(f, covered, reviewed, full):
     if not f.get("file"):
         return full
     return full and not f.get("pairs") and os.path.normpath(f["file"]) in reviewed
+
+
+def _gone(f, repo):
+    """A finding on a file that no longer exists, or that git ignores (a scratch worktree), can't be re-checked."""
+    if not f.get("file") or not repo:
+        return False
+    path = f["file"] if os.path.isabs(f["file"]) else os.path.join(repo, f["file"])
+    return not os.path.exists(path) or subprocess.run(["git", "-C", repo, "check-ignore", "-q", path],
+                                                      capture_output=True).returncode == 0
+
+
+def dismiss(repo, where, reason):
+    """The author declines an open suggestion at `where` (file:line, as listed) with a reason: it leaves the open
+    list, reviewers see the reason, and a later review raising it again as a suggestion doesn't reopen it."""
+    if not reason.strip():
+        raise ValueError("a reason is required: reviewers read it")
+    files = sorted(state.path("sessions").glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for sf in files:
+        with state.locked(sf.stem):
+            s = state.read_json(sf) or {}
+            if s.get("repo") != repo:
+                continue
+            hit = [f for f in verdict.gated(s.get("prior") or [], "advise") if verdict.loc(f) == where]
+            if not hit:
+                blocked = [f for f in verdict.gated(s.get("prior") or []) if verdict.loc(f) == where]
+                if blocked:
+                    raise ValueError(f"{where} is blocking: argue it in your reply instead; reviewers read it")
+                continue
+            s["prior"] = [f for f in s["prior"] if f not in hit]
+            s["dismissed"] = (s.get("dismissed") or []) + [{**f, "reason": reason.strip(), "dismissed": time.time()}
+                                                           for f in hit]
+            state.write_json(sf, s)
+            return sf.stem, len(hit)
+    raise ValueError(f"no open suggestion at {where} in this repo")
 
 
 def _reopen(cur, s):

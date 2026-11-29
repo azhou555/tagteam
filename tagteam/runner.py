@@ -46,7 +46,8 @@ def _tilde(path):
     return "~" + path[len(home):] if path.startswith(home + os.sep) else path
 
 
-def build_prompt(reviewer, author, repo, intent, tasks, max_chars, prior=None, author_reply="", git_activity=()):
+def build_prompt(reviewer, author, repo, intent, tasks, max_chars, prior=None, author_reply="", git_activity=(),
+                 declined=None):
     parts = [RUBRICS["preamble"].format(reviewer=reviewer, author=author, repo=repo)]
     if intent:
         parts.append(f"The user's request this turn:\n<request>\n{intent[:4000]}\n</request>")
@@ -71,6 +72,10 @@ def build_prompt(reviewer, author, repo, intent, tasks, max_chars, prior=None, a
                      "only if it still holds.\n" + json.dumps(prior, indent=1))
         if author_reply:
             parts.append(f"Author's reply:\n<reply>\n{author_reply[:4000]}\n</reply>")
+    if declined:
+        parts.append("\n## Declined earlier\nThe author declined these suggestions, with a reason. Don't raise one "
+                     "again as a suggestion; raise it only as a blocker, with evidence the reason misses.\n"
+                     + json.dumps([{k: d.get(k) for k in ("file", "line", "claim", "reason")} for d in declined], indent=1))
     parts.append(RUBRICS["output"])
     return "\n".join(parts)
 

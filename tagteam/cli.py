@@ -8,7 +8,7 @@ import sys
 import time
 import traceback
 
-from . import adapters, config, core, desktop, doctor, harnesses, heal, health, install, live, quota, state
+from . import adapters, changes, config, core, desktop, doctor, harnesses, heal, health, install, live, quota, state
 
 
 def hook(agent, phase):
@@ -211,6 +211,9 @@ def main(argv=None):
     b = sub.add_parser("background", help="internal: a non-blocking review, started by the Stop hook")
     b.add_argument("job")
     sub.add_parser("heal", help="internal: the detached self-heal tick")
+    x = sub.add_parser("dismiss", help="decline an open suggestion with a reason reviewers will read")
+    x.add_argument("where", help="the suggestion's location as listed, e.g. tagteam/sandbox.py:59")
+    x.add_argument("--reason", required=True)
     a = p.parse_args(argv)
     if a.cmd is None:
         p.print_help()
@@ -254,5 +257,11 @@ def main(argv=None):
         background(a.job)
     elif a.cmd == "heal":
         heal_tick()
+    elif a.cmd == "dismiss":
+        try:
+            session, n = core.dismiss(changes.repo_root(os.getcwd()), a.where, a.reason)
+        except ValueError as e:
+            sys.exit(str(e))
+        print(f"dismissed {n} suggestion{'s' if n != 1 else ''} at {a.where} ({session})")
     elif a.cmd == "uninstall":
         install.uninstall()

@@ -43,7 +43,12 @@ Every surface answers two separate questions, and renders both from one structur
   absorbed either: a partial allow keeps the review point (like `hold`) and persists the uncovered
   (slot, path) pairs in the session. The next Stop routes those slots on those paths in addition to whatever
   its own diff needs, even if nothing changed or the diff dropped to a lower tier, and only covered slots
-  are dropped from the list. A verdict may close only the
+  are dropped from the list. Owed lenses are assigned first, so a pool shorter than the tier fills the
+  missing slot, not one that already passed. An owed pair a retry couldn't reach stays owed only while retries
+  make progress: a retry that covered none of the owed pairs drops them (a `▲`, not an endless hold). A turn
+  at its round cap stops retrying; the owed pairs carry into the next turn's first Stop. A repeat of an
+  unrechecked blocker keeps the blocker's gate and its own (slot, path) pairs, so only the slots that raised it
+  can close it. A verdict may close only the
   findings its covered assignments rechecked, and only a fully covered verdict goes in the verdict cache (today
   `limits.remember` caches any verdict, so a same-digest Stop after a partial allow skips the missing review). Today `core._review` replaces `prior` with the merged findings whenever
   any reviewer returns, so a design suggestion on a changed file disappears when the design reviewer failed and
@@ -128,6 +133,12 @@ line; any newly opened or newly demoted item is sent in full, with the already-s
 ```
 [tagteam] ● 2 open suggestions (rubric_eval.py:150, sandbox.py:59), not blocking; details sent earlier.
 ```
+
+A suggestion closes three ways: a review that re-checks its file and no longer raises it; the author declining it
+with `tagteam dismiss <file:line> --reason "..."` (reviewers get the reason in a "Declined earlier" section, and a
+repeat raised as a suggestion stays closed; only a blocker with new evidence comes back); or its file going away
+(deleted, or ignored by git, like a scratch worktree), which closes it at the next review. Blockers can't be
+dismissed: the author argues them in the reply, which reviewers read.
 
 ### Harnesses with no notice channel (Copilot, agy, OpenCode 2.x)
 
