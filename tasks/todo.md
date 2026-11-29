@@ -643,6 +643,9 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
       `_clear_stale` walks the marked admin dirs, skips any path that is a symlink or whose `.git` isn't a file
       pointing back at that admin dir, and removes only through `git worktree remove` (no rmtree if git refuses).
       4 regression tests, each failing on the code before it.
+- [ ] A partial review closes findings nobody rechecked: `core._review` replaces `prior` with the merged findings
+      when any reviewer returns, so a design suggestion on a changed file vanishes if the design reviewer failed
+      and the code reviewer passed. Close only findings whose artifact kind got a usable verdict.
 - [ ] Canary re-enables a reviewer the real repo was never checked for: `sandbox.Watch` logs and swallows git
       errors, `after()` returns empty, `doctor.probe` reads that as clean (sandbox.py:230-250, doctor.py:112-125)
 - [ ] Canary write is lost when the user also edits the repo: `REPO_CHANGED` returns before `sandbox.written`,

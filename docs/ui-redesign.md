@@ -31,12 +31,18 @@ Measured against `~/.tagteam` on 2026-11-28 (373 runs) and this session's transc
 Every surface answers two separate questions, and renders both from one structure:
 
 - **Your code**: the session's outstanding findings (`prior`, open until a verdict closes them) plus the last
-  run's outcome: `passed` · `suggestions` · `blocked` · `unresolved` · `running`.
+  run's outcome: `passed` · `suggestions` · `blocked` · `unresolved` · `running`. A verdict may close only the
+  findings its covered kinds rechecked. Today `core._review` replaces `prior` with the merged findings whenever
+  any reviewer returns, so a design suggestion on a changed file disappears when the design reviewer failed and
+  the code reviewer passed. That is a bug to fix first (tasks/todo.md), or `✗ N open` undercounts.
 - **tagteam itself**: a list of `Problem(level, scope, who, what, fix)`, built in one place
   (`health.problems(run=None)`). Scope decides the level:
   - **This turn** (from the caller's run: the session's run for the status line, the latest run for watch and the
-    menu bar). `broken` (`■`) only when the turn got no usable verdict. `degraded` (`▲`) when a reviewer it was
-    assigned failed or was excluded and others still reviewed.
+    menu bar). Coverage is judged per artifact kind (code, design, plan) after fallbacks: a kind is covered when
+    at least one usable verdict reviewed it. `broken` (`■`) when no kind is covered. `degraded` (`▲`) when some
+    kind is uncovered, named in the warning (`▲ design not reviewed: agy timed out`). A failed reviewer whose
+    work a fallback finished is no problem at all; it stays in the run details. A turn problem drops out with
+    its run's text after a day, so a stale failure never outlives the timestamp that dates it.
   - **Maintenance** (from health.json, disabled.json, cooldowns, Codex hook trust, hook errors): shown apart from
     the turn, as `▲`, because an agy login failure costs nothing to a session that never routes to agy.
     An item clears once the source says healthy again; a turn-scoped item goes with its run.
@@ -111,8 +117,10 @@ and OpenCode 2.x drops `notice()`. Today `opencode.AUTHOR.can_notice` is `True` 
 `cli.hook` attaches `_notice()` only to an allow with a message.
 - `can_notice` becomes per version: OpenCode reports its major version to the plugin, and 2.x is notice-less.
 - `health.notice()` stamps a warning as shown only when the harness showed it.
-- A `broken` turn on a notice-less harness raises a desktop notification (`osascript` on macOS, `notify-send` on
-  Linux when present), at most one per session per hour. This is the only channel that works without SwiftBar.
+- A `broken` turn on a notice-less harness, or a hook that failed before any run existed (config error,
+  unexpected exception: today an allow message or `{}`), raises a desktop notification (`osascript` on macOS, `notify-send` on
+  Linux when present), at most one per harness and session per hour. Hook failures go through the same path as a failure event
+  keyed by harness and session, without a fake run. This is the only channel that works without SwiftBar.
 - Otherwise: the menu bar title where SwiftBar is installed, and `tagteam watch` as the documented live view.
   `doctor` lists undelivered notices.
 
@@ -136,7 +144,8 @@ as `level:who:what` items joined by `;`, empty when none, so existing scripts ke
 
 Each step ends in a check, and the first one makes the others small:
 
-1. Record reviewer outcomes and routing exclusions on the run (`core._review`, `router.route`); then
+0. Fix the partial-review bug above: a verdict closes only findings its covered kinds rechecked.
+1. Record reviewer outcomes, routing exclusions and per-kind coverage on the run (`core._review`, `router.route`); then
    `health.problems(run)` with tests over recorded states, including the 47 partial-failure runs.
 2. Glyph table in `live.KINDS` split by axis; status line and completion notice render from (1).
 3. Block message and once-then-one-line suggestions (`verdict.message`, `core.turn_start`).
