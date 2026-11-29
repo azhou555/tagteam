@@ -24,7 +24,7 @@ import sys
 
 _ARGS = [a for a in sys.argv[1:] if not a.startswith("-")]
 _HOME = pathlib.Path(_ARGS[1]).resolve() / "home" if len(_ARGS) > 1 else None
-if _HOME:                              # before tagteam is imported: state.HOME is read once, at import
+if _HOME and __name__ == "__main__":   # before tagteam is imported: state.HOME is read once, at import
     os.environ["TAGTEAM_HOME"] = str(_HOME)
 
 import argparse  # noqa: E402
@@ -365,25 +365,95 @@ def _diff_files(intro):
     return set(git("diff", "--name-only", "--no-renames", f"{intro}^", intro).split())
 
 
-def production(case):
-    """{"meta", "result"} like a replay slot: the findings tagteam's real reviews of this repo raised between the
-    introducing commit's parent and the fix, with each reviewer's own label for the judge's vendor."""
-    t0, t1 = (int(git("log", "-1", "--format=%ct", s)) for s in (f"{case['intro']}^", case["fix"]))
+def to_intro(repo, rev, intro, path, line):
+    """`line` of `path` at `rev`, renumbered into `intro`; None when `rev` changed that line since `intro`."""
+    shift = 0
+    diff = changes.git(repo, "diff", "-U0", "--no-renames", rev, intro, "--", path)
+    for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", diff, re.M):
+        a, b, c, d = int(m[1]), 1 if m[2] is None else int(m[2]), int(m[3]), 1 if m[4] is None else int(m[4])
+        if b and a <= line < a + b:
+            return None
+        old_next = a + b if b else a + 1          # the first old line after this hunk, and its new number
+        if old_next > line:
+            break
+        shift = (c + d if d else c + 1) - old_next
+    return line + shift
+
+
+_SNAPSHOTS = {}
+
+
+def _snapshot(run_dir, repo):
+    """The tagteam-review snapshot a real run reviewed, matched from a saved prompt; None when git no longer has it."""
+    if run_dir not in _SNAPSHOTS:
+        prompts = sorted(run_dir.glob("*/prompt.txt"))
+        _SNAPSHOTS[run_dir] = rubric_eval._snapshot_commit(
+            {"repo": str(repo), "prompt": prompts[0].read_text()}) if prompts else None
+    return _SNAPSHOTS[run_dir]
+
+
+def _finished(runs):
+    """Run ids whose review finished with a verdict: a runs.jsonl action, no stop or skip reason, a verdict.json."""
+    done = {r["run_id"] for r in state.read_jsonl(runs.parent / "runs.jsonl")
+            if r.get("action") and not r.get("reason")}     # a stopped or skipped run records why
+    return {i for i in done if (runs / i / "verdict.json").is_file()}
+
+
+def production(case, runs=REAL_RUNS, repo=MAIN_CHECKOUT):
+    """{"meta", "result"} like a replay slot: the findings that tagteam's finished real reviews of this repo reported
+    between the introducing commit's parent and the fix; None when there is no run history to read. A finding in a
+    ground-truth file is renumbered into the introducing commit. It is a candidate (`cand`) when it lands in the
+    window, when its line changed since that commit, or when the reviewed snapshot is gone: the judge decides."""
+    if not runs.is_dir():
+        return None
+    t0, t1 = (int(changes.git(repo, "log", "-1", "--format=%ct", s)) for s in (f"{case['intro']}^", case["fix"]))
     found = []
-    for req in REAL_RUNS.glob("*/request.json"):
+    for run_id in sorted(_finished(runs)):
+        d = runs / run_id
         try:
-            if not t0 <= time.mktime(time.strptime(req.parent.name[:15], "%Y%m%dT%H%M%S")) <= t1:
+            if not t0 <= time.mktime(time.strptime(run_id[:15], "%Y%m%dT%H%M%S")) <= t1:
                 continue
-            if os.path.realpath(json.loads(req.read_text()).get("repo") or "") != MAIN_CHECKOUT:
+            if os.path.realpath(json.loads((d / "request.json").read_text()).get("repo") or "") != \
+                    os.path.realpath(repo):
                 continue
-            for res in req.parent.glob("*/result.json"):
-                for f in (json.loads(res.read_text()).get("result") or {}).get("findings") or []:
-                    hit = next((h["file"] for h in case["truth"] if str(f.get("file") or "").endswith(h["file"])), None)
-                    found.append({**f, "file": hit or f.get("file") or "", "by": res.parent.name.split("-")[0],
-                                  "run": req.parent.name})
+            v = json.loads((d / "verdict.json").read_text())
         except (OSError, ValueError):
             continue
+        for f in (v.get("blocking") or []) + (v.get("suggestions") or []) + (v.get("advisory") or []):
+            hit = next((h["file"] for h in case["truth"] if str(f.get("file") or "").endswith(h["file"])), None)
+            f = {**f, "file": hit or f.get("file") or "", "by": f.get("reviewer") or "", "run": run_id}
+            if hit:
+                snap = _snapshot(d, repo)
+                line = f["line"] if isinstance(f.get("line"), int) else None
+                f["line_at_intro"] = to_intro(repo, snap, case["intro"], hit, line) if snap and line else None
+                f["cand"] = f["line_at_intro"] is None or in_window(case, {**f, "line": f["line_at_intro"]})
+            found.append(f)
     return {"meta": {"duration": None}, "result": {"findings": found}, "reads": None, "work": ""}
+
+
+def candidate(case, f):
+    return f["cand"] if "cand" in f else in_window(case, f)
+
+
+def outcome(case, r, verdicts):
+    """One slot's result for one bug. `caught` is None (unknown) when there is no record to read, or when a
+    candidate went unjudged and none was judged the same defect."""
+    if r is None:
+        return {"ok": False, "caught": None, "quota": False, "duration": None}
+    o = {"ok": r["result"] is not None, "quota": bool(r["meta"].get("quota_error")), "duration": r["meta"].get("duration")}
+    if o["ok"]:
+        fs = r["result"]["findings"]
+        vs = [verdicts.get(id(f)) for f in fs if candidate(case, f)]
+        same = sum(bool(v and v["same"]) for v in vs)
+        o.update(caught=True if same else None if any(v is None for v in vs) else False,
+                 unjudged=sum(v is None for v in vs), other=len(fs) - same, findings=len(fs),
+                 near_miss=sum(f["file"] in {h["file"] for h in case["truth"]} and not candidate(case, f) for f in fs))
+    return o
+
+
+def unflagged(cases, per):
+    """The bugs that finished real reviews are known not to have flagged; unknown ones are left out."""
+    return [c for c in cases if per[c["id"], "prod-1"].get("caught") is False]
 
 
 def score(out, jobs):
@@ -392,55 +462,49 @@ def score(out, jobs):
     rows, todo = {}, []
     for c in cases:
         r = rows[c["id"], "prod-1"] = production(c)
-        todo += [(c, f, "codex" if f["by"] == "claude" else "claude") for f in r["result"]["findings"] if in_window(c, f)]
+        todo += [(c, f, "codex" if f["by"] == "claude" else "claude") for f in (r["result"]["findings"] if r else [])
+                 if candidate(c, f)]
     for c in cases:
         for s in slots:
             p = out / c["intro"][:7] / s / "result.json"
             if p.exists():
-                r = json.loads(p.read_text())
-                rows[c["id"], s] = r
-                for f in (r["result"] or {}).get("findings") or []:
-                    if in_window(c, f):
-                        todo.append((c, f, OTHER[s.split("-")[1]]))
+                r = rows[c["id"], s] = json.loads(p.read_text())
+                todo += [(c, f, OTHER[s.split("-")[1]]) for f in (r["result"] or {}).get("findings") or []
+                         if candidate(c, f)]
     with cf.ThreadPoolExecutor(jobs) as ex:
         verdicts = dict(zip([id(f) for _, f, _ in todo], ex.map(lambda t: judge(out, *t), todo)))
     per = {}                     # (case, slot) -> outcome
     detail = ["# Candidate catches and verdicts", ""]
     for (cid, s), r in rows.items():
         c = next(x for x in cases if x["id"] == cid)
+        o = per[cid, s] = outcome(c, r, verdicts)
+        if not o["ok"]:
+            continue
         work = out / c["intro"][:7] / s / r["work"]
-        prompt = (work / "prompt.txt").read_text() if (work / "prompt.txt").exists() else ""
-        o = {"ok": r["result"] is not None, "quota": bool(r["meta"].get("quota_error")),
-             "duration": r["meta"].get("duration"), "shown": shown(c, prompt), "hunks": len(c["truth"])}
-        if o["ok"]:
-            fs = r["result"]["findings"]
-            vs = [verdicts.get(id(f)) for f in fs if in_window(c, f)]
-            o.update(caught=any(v and v["same"] for v in vs), unjudged=sum(v is None for v in vs),
-                     other=len(fs) - sum(bool(v and v["same"]) for v in vs), findings=len(fs),
-                     near_miss=sum(f["file"] in {h["file"] for h in c["truth"]} and not in_window(c, f) for f in fs))
-            reads = r.get("reads")
-            if reads is not None:
-                o["beyond"] = sorted(set(reads["files"]) - _diff_files(c["intro"]))
-                o["outside"] = reads["outside"]
-            for f in fs:
-                if in_window(c, f):
-                    v = verdicts.get(id(f))
-                    detail += [f"## {cid} {s} `{f['file']}:{f['line']}` [{f['severity']}]",
-                               f"- claim: {f['claim']}", f"- fix: {c['fix_message'].splitlines()[0]}",
-                               f"- verdict: {'none' if v is None else ('SAME' if v['same'] else 'different')}"
-                               f" ({v['reason'] if v else ''})", ""]
-        per[cid, s] = o
+        o["shown"] = shown(c, (work / "prompt.txt").read_text()) if (work / "prompt.txt").is_file() else 0
+        if r.get("reads") is not None:
+            o["beyond"] = sorted(set(r["reads"]["files"]) - _diff_files(c["intro"]))
+            o["outside"] = r["reads"]["outside"]
+        for f in r["result"]["findings"]:
+            if candidate(c, f):
+                v = verdicts.get(id(f))
+                at = f" (line {f['line_at_intro']} at the introducing commit)" if f.get("line_at_intro") else ""
+                detail += [f"## {cid} {s} `{f['file']}:{f['line']}`{at} [{f['severity']}]",
+                           f"- claim: {f['claim']}", f"- fix: {c['fix_message'].splitlines()[0]}",
+                           f"- verdict: {'none' if v is None else ('SAME' if v['same'] else 'different')}"
+                           f" ({v['reason'] if v else ''})", ""]
     (out / "candidates.md").write_text("\n".join(detail))
     report(out, cases, ["prod-1"] + slots, per)
 
 
 def _arm_stats(cases, slots, per, arm):
     reps = [s for s in slots if s.rsplit("-", 1)[0] == arm]
-    caught = [sum(per.get((c["id"], s), {}).get("caught", False) for c in cases) for s in reps]
-    done = [sum(per.get((c["id"], s), {}).get("ok", False) for c in cases) for s in reps]
+    caught = [sum(per.get((c["id"], s), {}).get("caught") is True for c in cases) for s in reps]
+    unknown = sum((c["id"], s) in per and per[c["id"], s].get("caught", False) is None for c in cases for s in reps)
+    done =[sum(per.get((c["id"], s), {}).get("ok", False) for c in cases) for s in reps]
     outs = [per[c["id"], s] for c in cases for s in reps if per.get((c["id"], s), {}).get("ok")]
     with_reads = [o for o in outs if "beyond" in o]
-    return {"reps": len(reps), "caught": caught, "done": done, "mean": statistics.mean(caught) if caught else 0,
+    return {"reps": len(reps), "caught": caught, "unknown": unknown, "done": done, "mean": statistics.mean(caught) if caught else 0,
             "spread": max(caught) - min(caught) if caught else 0,
             "other": statistics.mean(o["other"] for o in outs) if outs else 0,
             "beyond": (sum(bool(o["beyond"]) for o in with_reads), len(with_reads)),
@@ -451,12 +515,12 @@ def _arm_stats(cases, slots, per, arm):
 
 
 def _arm_table(cases, slots, per, arms):
-    lines = ["| arm | reps | caught per rep (of reviewed) | mean | spread | other findings / case | read beyond diff | "
-             "read outside checkout | failed (quota) | over 240s |", "|---" * 10 + "|"]
+    lines = ["| arm | reps | caught per rep (of reviewed) | mean | spread | unknown | other findings / case | "
+             "read beyond diff | read outside checkout | failed (quota) | over 240s |", "|---" * 11 + "|"]
     for a in arms:
         s = _arm_stats(cases, slots, per, a)
         caught = ', '.join(f'{c}/{d}' for c, d in zip(s['caught'], s['done']))
-        lines.append(f"| {a} | {s['reps']} | {caught} | {s['mean']:.1f} | {s['spread']} | " + (
+        lines.append(f"| {a} | {s['reps']} | {caught} | {s['mean']:.1f} | {s['spread']} | {s['unknown']} | " + (
             "- | - | - | - | - |" if a == "prod" else
             f"{s['other']:.1f} | {s['beyond'][0]}/{s['beyond'][1]} | {s['outside']} | {s['failed']} ({s['quota']}) | "
             f"{s['slow']} |"))
@@ -466,12 +530,14 @@ def _arm_table(cases, slots, per, arms):
 def report(out, cases, slots, per):
     arms = ["prod"] + sorted({s.rsplit("-", 1)[0] for s in slots} - {"prod"})
     st = {a: _arm_stats(cases, slots, per, a) for a in arms}
-    unflagged = [c for c in cases if not per[c["id"], "prod-1"].get("caught")]
+    missed = unflagged(cases, per)
     lines = ["# Review recall", "", f"{len(cases)} cases (bugs), {len({c['intro'] for c in cases})} introducing "
-             "commits. Arm prod is tagteam's real reviews between the introducing commit and the fix.", "",
+             "commits. Arm prod is tagteam's finished real reviews between the introducing commit and the fix. "
+             "Unknown: no record to read, or a candidate the judge did not answer for and no match.", "",
              *_arm_table(cases, slots, per, arms), "",
-             f"Only the {len(unflagged)} bugs that no real review flagged before the fix:", "",
-             *_arm_table(unflagged, slots, per, arms[1:])]
+             f"Only the {len(missed)} bugs that finished real reviews are known not to have flagged before the fix "
+             f"({st['prod']['unknown']} unknown left out):", "",
+             *_arm_table(missed, slots, per, arms[1:])]
     a, b = st.get("A-codex"), st.get("B-codex")
     if a and b and a["reps"] >= 3 and b["reps"] >= 3:
         gain = b["mean"] - a["mean"]
@@ -486,12 +552,13 @@ def report(out, cases, slots, per):
             marks = ""
             for s in [s for s in slots if s.rsplit("-", 1)[0] == a]:
                 o = per.get((c["id"], s))
-                marks += "-" if o is None else "F" if not o["ok"] else "Y" if o["caught"] else "n"
+                marks += "-" if o is None else "?" if o.get("caught", False) is None else "F" if not o["ok"] else \
+                    "Y" if o["caught"] else "n"
             cells.append(marks)
-        sh = {per[c["id"], s]["shown"] for s in slots if (c["id"], s) in per and s != "prod-1"}
+        sh = {per[c["id"], s]["shown"] for s in slots if "shown" in per.get((c["id"], s), {}) and s != "prod-1"}
         lines.append(f"| {c['id']} | {c['intro'][:7]} {c['intro_subject'][:50]} | "
                      f"{'/'.join(map(str, sorted(sh))) or '?'} of {len(c['truth'])} | " + " | ".join(cells) + " |")
-    lines += ["", "Y caught, n missed, F review failed, - not run. Hunks shown: ground-truth hunks with a line in the "
+    lines += ["", "Y caught, n missed, ? unknown, F review failed, - not run. Hunks shown: ground-truth hunks with a line in the "
                   "diff text the reviewer got (the rest were cut by the diff budget)."]
     (out / "report.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
