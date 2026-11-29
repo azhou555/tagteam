@@ -36,7 +36,7 @@ heal._launch = lambda: HEAL_LAUNCHES.append(1)       # a detached heal tick woul
 os.environ["TAGTEAM_NO_HEAL"] = "1"                  # ...and so would one from a hook run in a subprocess
 from tagteam import desktop  # noqa: E402
 DESKTOP = []
-desktop.SEND = lambda title, text: DESKTOP.append(text)   # no test pops a real notification
+desktop.SEND = lambda title, text: DESKTOP.append(text) or True   # no test pops a real notification
 os.environ["TAGTEAM_NO_DESKTOP"] = "1"               # ...nor does a hook run in a subprocess
 
 _run = unittest.TestCase.run

@@ -195,8 +195,10 @@ Coverage is judged per slot, an artifact kind and a lens (`code/correctness`, `c
 `design/design`, ...), out of the reviewer count `review.per_change` asks for. A reviewer that failed but whose
 work a fallback finished is no problem. A reviewer that failed leaves its slot owed: the review point stays
 put, and the next Stop routes that slot again, even when nothing changed since. A slot no listed reviewer
-could take (`▲ code/tests not reviewed: no eligible reviewer`) is not retried. A verdict closes only the
-findings whose slot it covered, and only a fully covered verdict is remembered for the same diff.
+could take (`▲ code/tests not reviewed: no eligible reviewer`) is not retried. A verdict closes a finding
+only when it covered one of the finding's slots on the finding's file. A finding on a file the review didn't
+look at stays open, and a blocker nobody re-checked still blocks the fix round. Only a fully covered verdict
+is remembered for the same diff.
 
 Open issues carry over to the next prompt in the same session. A review that finds no blocking issues,
 undoing the changes that raised them, or the last confirm review (`✗ Unresolved`) closes them. Until then,
@@ -415,7 +417,9 @@ State is in `~/.tagteam/state/`: `health.json`, `heal.jsonl` and `probes.jsonl` 
 hooks call the stable `tagteam` path, so they need no rewrite. Afterwards `tagteam doctor` shows anything
 that needs attention. Coming from a version without background reviews, run `tagteam install` once more:
 it raises the Stop hook timeout so a turn can wait for a background review (and in Codex,
-re-approve its hooks if `tagteam doctor` says so).
+re-approve its hooks if `tagteam doctor` says so). With OpenCode, run `tagteam install` again to refresh its
+plugin, then restart OpenCode: the new plugin reports its OpenCode version, and until it does, tagteam sends
+that agent's notices to the desktop (`tagteam doctor` flags the old plugin).
 
 **From an older checkout-based install** (hooks that run `<repo>/bin/tagteam`):
 

@@ -7,7 +7,8 @@ import unittest
 from unittest import mock
 
 from tests.helpers import DESKTOP, HookRig, state, use_toml, write_user_config  # isort: skip
-from tagteam import core, doctor, harnesses, health, runner  # noqa: E402
+from tagteam import core, desktop, doctor, harnesses, health, runner  # noqa: E402
+from tagteam.harnesses import opencode  # noqa: E402
 
 NEED = {"reviewers": {"agy": {"status": "needs_you", "reason": "not logged in → log in to agy"}}}
 
@@ -58,9 +59,28 @@ class NoticeLess(HookRig, unittest.TestCase):
         self.turn(agent="opencode", timeout=("claude",), major=2)
         self.assertEqual(DESKTOP, ["■ not reviewed: claude timed out (240s)"])
         DESKTOP.clear()
-        out = self.turn(agent="opencode", timeout=("claude",))         # 1.x: its toast shows the notice
+        out = self.turn(agent="opencode", timeout=("claude",), major=1)   # 1.x: its toast shows the notice
         self.assertEqual(out["systemMessage"], "[tagteam] ■ not reviewed: claude timed out (240s)")
         self.assertEqual(DESKTOP, [])
+
+    def test_an_opencode_plugin_too_old_to_say_its_version_gets_the_desktop(self):
+        self.turn(agent="opencode", timeout=("claude",))         # no `major`: maybe 2.x, so the safe side
+        self.assertEqual(DESKTOP, ["■ not reviewed: claude timed out (240s)"])
+        opencode.PATH.parent.mkdir(parents=True, exist_ok=True)
+        opencode.PATH.write_text(opencode.render("/opt/bin/tagteam", 600).replace(", major: 1", "")
+                                 .replace(", major: 2", "").replace("major: 1", "").replace("major: 2", ""))
+        with mock.patch.object(harnesses, "detected", return_value=list(harnesses.ALL)):
+            self.assertIn("▲ plugin too old to report its OpenCode version, so notices go to the desktop → tagteam "
+                          "install", self.doctor())
+            opencode.PATH.write_text(opencode.render("/opt/bin/tagteam", 600))
+            self.assertNotIn("plugin too old", self.doctor())
+
+    def test_a_failed_notification_does_not_use_up_the_hour(self):
+        with mock.patch.object(desktop, "SEND", return_value=False):
+            self.assertFalse(desktop.alert("copilot", "c1", "x"))
+        self.assertTrue(desktop.alert("copilot", "c1", "y"))
+        self.assertFalse(desktop.alert("copilot", "c1", "z"))
+        self.assertEqual(DESKTOP, ["y"])
 
     def test_a_background_problem_is_raised_and_no_notice_is_left_behind(self):
         self.unrig()

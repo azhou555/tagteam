@@ -187,6 +187,9 @@ def run(probe, clear):
         ok &= trust not in ("unapproved", "stale")       # its turns go unreviewed until you approve them
         if trust not in ("unapproved", "stale", "trusted"):
             parts.append(f"? approve hooks in {name} (/hooks)")
+        if name == "opencode" and entries and harnesses.opencode.outdated():
+            parts.append("▲ plugin too old to report its OpenCode version, so notices go to the desktop → tagteam install")
+            ok = False
         if mine:
             parts = [x.replace("reviewer ✓", "reviewer ▲", 1) for x in parts]
         print(f"{name:9}" + " · ".join(parts + mine))

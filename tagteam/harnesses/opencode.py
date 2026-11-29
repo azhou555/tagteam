@@ -27,7 +27,7 @@ REVIEW_CONFIG = json.dumps({"snapshot": False, "permissions": READ_ONLY, "agents
 def parse(phase, p):
     cwd = p.get("cwd") or os.getcwd()
     ev = HookEvent("opencode", phase, p.get("sessionID", ""), cwd)
-    ev.notices = p.get("major") in (None, 1)         # the plugin reports 2 from OpenCode 2.x, which has no toast
+    ev.notices = p.get("major") == 1                 # 2.x has no toast; a plugin too old to say may be 2.x
     if phase == "turn-start":
         raw = p.get("prompt", "")
         try:
@@ -44,6 +44,15 @@ def render(entry_cmd, stop_timeout):
     timeouts = {"turn-start": 30, "touch": 30, "turn-end": stop_timeout}
     return (resources.text("opencode-plugin.js").replace("__HOOKS__", json.dumps(hooks))
             .replace("__TIMEOUT_S__", json.dumps(timeouts)))
+
+
+def outdated():
+    """True when the installed plugin predates version reporting: rerun `tagteam install`."""
+    try:
+        text = PATH.read_text(errors="ignore")
+    except OSError:
+        return False
+    return base.TAG in text and "major:" not in text
 
 
 def install(entry_cmd, stop_timeout, dry_run):
@@ -111,7 +120,7 @@ AUTHOR = base.Author(
     parse=parse, encode=lambda phase, verdict: base.encode(phase, verdict, notice=True, context=True),
     install=install, uninstall=uninstall,
     can_block_at_stop=True,     # in the TUI: the plugin sends the findings as the next prompt (live, 1.19.5 and 2.2.0)
-    can_notice=True,            # the plugin shows systemMessage as a TUI toast in 1.x; parse marks a 2.x event notice-less
+    can_notice=True,            # the plugin shows systemMessage as a TUI toast in 1.x; parse marks others notice-less
     has_plan_gate=False,
     can_add_context=True)       # the plugin adds additionalContext as a synthetic message (live, 1.19.5 and 2.2.0)
 REVIEWER = base.Reviewer(argv=argv, parse=parse_result, usage=usage)

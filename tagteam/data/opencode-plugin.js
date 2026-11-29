@@ -39,7 +39,7 @@ function headless() {
   return args.find((a) => !a.startsWith("-")) === "run"
 }
 
-// OpenCode 1.x calls server() and uses the hooks it returns.
+// OpenCode 1.x calls server() and uses the hooks it returns. Each payload says `major: 1`: it can show a toast.
 async function server({ client, directory }) {
   if (headless() || process.env.TAGTEAM_DEPTH) return {}
   const roots = new Map()
@@ -68,7 +68,7 @@ async function server({ client, directory }) {
 
   async function turnEnd(id) {
     const turn = turns.get(id)
-    const reply = await call("turn-end", { sessionID: id, cwd: directory })
+    const reply = await call("turn-end", { sessionID: id, cwd: directory, major: 1 })
     await notice(reply)
     if (reply.decision !== "block" || !reply.reason || turns.get(id) !== turn) return   // the user moved on
     await client.session.promptAsync({ path: { id },
@@ -86,7 +86,7 @@ async function server({ client, directory }) {
           turns.set(id, (turns.get(id) || 0) + 1)
           picks.set(id, Object.fromEntries(Object.entries({ agent: input.agent, model: input.model }).filter(([, v]) => v)))
         }
-        const reply = await call("turn-start", { sessionID: id, cwd: directory, prompt })
+        const reply = await call("turn-start", { sessionID: id, cwd: directory, prompt, major: 1 })
         await notice(reply)
         const context = reply.hookSpecificOutput?.additionalContext
         const last = output.parts.at(-1)
@@ -98,7 +98,8 @@ async function server({ client, directory }) {
     "tool.execute.after": async (input) => {
       try {
         if (!WRITES.has(input.tool)) return
-        await call("touch", { sessionID: await root(input.sessionID), cwd: directory, tool: input.tool, args: input.args })
+        await call("touch", { sessionID: await root(input.sessionID), cwd: directory, tool: input.tool, args: input.args,
+                              major: 1 })
       } catch {}
     },
     event: async ({ event }) => {
