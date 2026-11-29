@@ -51,6 +51,8 @@ def turn_start(ev, cfg):
     with state.locked(_session_file(ev).stem):
         prev = state.read_json(_session_file(ev)) or {}
         prior = prev.get("prior") or []              # open until a verdict closes them
+        advise = verdict.gated(prior, "advise")
+        sent = set(prev.get("sent") or [])           # issue keys the author has already seen whole
         notice = prev.get("notice")                  # a background result not shown yet; the new session drops it
         since = prev.get("baseline_ts", prev.get("started", now))
         hold = prev.get("hold") or "pending_baseline" in prev          # pending_baseline: state from before hold
@@ -65,12 +67,10 @@ def turn_start(ev, cfg):
             "carried": bool(prior), "owed": prev.get("owed"), "plan_rounds": 0, "plan_prior": [],
             "outside_touched": [p for p in touched if not changes.in_repo(p, repo)], "reverted_prior": [],
             "uncovered": prev.get("uncovered") or [] if keep else [],
+            "sent": sorted({verdict.key(f) for f in advise}),
         })
-    advise = verdict.gated(prior, "advise")
     if advise:
-        return {"action": "context", "notice": notice, "message": "\n".join(
-            [f"{MARKER} Open suggestions from an earlier cross-review, not blocking; fix when convenient:"]
-            + verdict.items(advise))}
+        return {"action": "context", "notice": notice, "message": verdict.suggestions(advise, sent)}
     return {"action": "allow", "message": notice} if notice else None
 
 
@@ -591,6 +591,8 @@ def _turn_end(ev, cfg, lock, fd):
     def advance(cur):
         cur["round"] = round_no
         cur["prior"], cur["reverted_prior"] = open_issues, []
+        if action == "block":                        # the block message carried every issue whole
+            _sent(cur, open_issues)
         if owed:
             _owe(cur, s, owed)
         else:
@@ -743,8 +745,13 @@ def _owed(ev, cfg, s, sf):
                       blocking=len(verdict.gated(issues)),
                       suggestions=len(verdict.gated(issues, "advise")))
     live.record_run(run)
-    _write_back(sf, s.get("turn_id"), lambda cur: cur.update(round=1, owed=None))
+    _write_back(sf, s.get("turn_id"), lambda cur: (cur.update(round=1, owed=None), _sent(cur, issues)))
     return {"action": "block", "message": s["owed"]}
+
+
+def _sent(cur, issues):
+    """Every issue a block message carried was sent whole; a demoted one has a new key and goes again."""
+    cur["sent"] = sorted(set(cur.get("sent") or []) | {verdict.key(f) for f in issues})
 
 
 def _reverted(ev, cfg, s, sf, round_no, head, head_ts):

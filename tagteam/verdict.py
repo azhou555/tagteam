@@ -1,5 +1,7 @@
 """Merge reviewer findings into one allow/block decision and the message the author sees."""
 import difflib
+import hashlib
+import json
 import os
 
 from .adapters import MARKER
@@ -74,19 +76,30 @@ def items(issues):
     return lines
 
 
+def key(f):
+    """One issue's identity for "already sent in full": where, what, and its gate (a demoted one is new)."""
+    return hashlib.sha1(json.dumps([f.get("file"), f.get("line"), f.get("claim"), f.get("gate", "block")]).encode()
+                        ).hexdigest()[:12]
+
+
 def message(assignments, issues, advisory, round_no, max_rounds, failed):
-    who = ", ".join(f"{r} ({'/'.join(t['lens'] for t in ts)})" for r, ts in assignments.items())
-    lines = [f"{MARKER} Cross-review by {who}, round {round_no}/{max_rounds}."]
-    if gated(issues):
-        lines.append("Blocking: fix each item below. If you disagree with one, say why in your reply; "
-                     "reviewers see your reply next round.\n")
-        lines += items(gated(issues))
-    if gated(issues, "advise"):
-        lines.append("\nSuggestions (not blocking; fix when convenient):")
-        lines += items(gated(issues, "advise"))
-    if advisory:
-        lines.append("\nMinor notes (optional):")
-        lines += [f"- [{f['severity']}] {_loc(f)}: {f['claim']}" for f in advisory[:8]]
-    if failed:
-        lines.append(f"\n(Reviewer(s) unavailable this round: {', '.join(failed)})")
+    """The block reason: a one-line header, then every finding whole (the author fixes better with all of it)."""
+    who = ", ".join(r for r in assignments if r not in failed)
+    lines = [f"{MARKER} ✗ {len(gated(issues))} to fix ({who} · round {round_no}/{max_rounds}). "
+             "Disagree? Say why; reviewers read your reply.", ""]
+    lines += items(gated(issues))
+    for title, part in (("Not blocking; fix when convenient:", gated(issues, "advise")),
+                        ("Minor notes (optional):", advisory)):
+        if part:
+            lines += ["", title] + items(part)
     return "\n".join(lines)
+
+
+def suggestions(advise, sent):
+    """The next prompt's note on open suggestions: new ones (`key` not in `sent`) whole, the rest one line."""
+    new, old = [f for f in advise if key(f) not in sent], [f for f in advise if key(f) in sent]
+    n = f"{len(advise)} open suggestion{'s' if len(advise) != 1 else ''}"
+    if not new:
+        return f"{MARKER} ● {n} ({', '.join(map(_loc, old))}), not blocking; details sent earlier."
+    return "\n".join([f"{MARKER} ● {n}, not blocking; fix when convenient:"] + items(new) + (
+        [f"Also open, sent earlier: {', '.join(map(_loc, old))}"] if old else []))

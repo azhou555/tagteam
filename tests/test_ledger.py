@@ -238,7 +238,7 @@ class Attribution(Session, unittest.TestCase):
             finding(sev="blocker", file="", line=None, claim="general concern")]}
         out = self.stop_with({"copilot": both})
         self.assertEqual(out["decision"], "block")
-        blocking, suggestions = out["reason"].split("Suggestions (not blocking")
+        blocking, suggestions = out["reason"].split("Not blocking; fix when convenient")
         self.assertIn("mine is broken", blocking)
         self.assertNotIn("editor is broken", blocking)
         self.assertIn("editor.py:2: editor is broken", suggestions)
@@ -484,7 +484,7 @@ class Codex(Session, unittest.TestCase):
             finding(sev="blocker", file="editor.py", line=2, claim="editor is broken")]}
         out = self.stop_with({"copilot": both})
         self.assertEqual(out["decision"], "block")
-        blocking, suggestions = out["reason"].split("Suggestions (not blocking")
+        blocking, suggestions = out["reason"].split("Not blocking; fix when convenient")
         self.assertIn("mine is broken", blocking)
         self.assertIn("editor.py:2: editor is broken", suggestions)
         [call] = state.read_json(state.path("ledger", "codex-cx1.json"))["calls"]

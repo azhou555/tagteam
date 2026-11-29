@@ -105,12 +105,16 @@ blocking = { small = false, large = true, high_risk = true, docs = true }   # th
 - **Blocking review.** The turn ends only after the review. Issues at or above `review.block_at` are sent
   back to the author (`✗ Changes requested`), who fixes them or says why not, for up to
   `limits.max_rounds_per_turn` rounds plus a last confirm review. The confirm review can't block, so it runs
-  in the background and its result shows in the status line.
+  in the background and its result shows in the status line. The message to the author has a one-line
+  header, `[tagteam] ✗ 3 to fix (codex, agy · round 2/2). Disagree? Say why; reviewers read your reply.`, then
+  every finding whole (claim, location, evidence, fix), suggestions and minor notes included.
 - **Non-blocking review.** The turn ends at once; in Claude Code the status line shows `tagteam ⟳`. The
   review runs on its own, against the tree the turn ended with, and spends none of the
   turn's rounds. Its issues become suggestions (`● Suggestions: N issues, not blocking`). At the start of the
   next prompt, Claude Code, Codex and OpenCode get the open suggestions as context labelled "not blocking; fix when
-  convenient". Copilot and agy can't take added context at that point, so there the suggestions show only
+  convenient". Each one is sent whole once; later prompts get one line listing where they are
+  (`[tagteam] ● 2 open suggestions (a.py:150, b.py:59), not blocking; details sent earlier.`), and a newly
+  opened or newly demoted one is sent whole again. Copilot and agy can't take added context at that point, so there the suggestions show only
   in the status line and the menu bar.
   Codex has no status line tagteam can use, so there the turn ends with `the result shows at your next
 prompt (live: tagteam watch)`, and your next prompt shows the result once as `↳ Hook · [tagteam] …`

@@ -37,7 +37,7 @@ class FollowThrough(HookRig, unittest.TestCase):
         self.unrig()
 
     def start(self):
-        self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="add feature"))
+        return self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="add feature"))
 
     def edit(self):
         self.n += 1
@@ -148,7 +148,8 @@ class FollowThrough(HookRig, unittest.TestCase):
         # nothing blocks again this cycle, but the issue it still found stays open as a suggestion
         self.assertEqual([(f["claim"], f["gate"]) for f in self.session()["prior"]],
                          [("alpha breaks when input is empty", "advise")])
-        self.start()
+        context = self.start()["hookSpecificOutput"]["additionalContext"]   # demoted: sent whole again, once
+        self.assertIn("alpha breaks when input is empty  (copilot)\n   Evidence: e", context)
         self.small_fix()                                     # a fix to its file re-checks it, without blocking
         out = self.stop(change=False)
         self.assertNotIn("decision", out)

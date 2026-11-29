@@ -181,7 +181,7 @@ Each step ends in a check, and the first one makes the others small:
    `health.problems(run)` with tests over recorded states, including the 47 partial-failure runs.
 2. [x] Glyph table in `live.KINDS` split by axis; status line and completion notice render from (1), with the
    Claude Code footprint above (silent pass, no background line, short status line).
-3. One-line block header (findings unchanged) and once-then-one-line suggestions (`verdict.message`,
+3. [x] One-line block header (findings unchanged) and once-then-one-line suggestions (`verdict.message`,
    `core.turn_start`).
 4. Menu bar and watch render from (1); doctor's exit code.
 5. Notice-less harnesses: don't spend the once-a-day notice, surface undelivered notices.

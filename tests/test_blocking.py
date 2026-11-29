@@ -51,14 +51,16 @@ class Gates(unittest.TestCase):
         _, issues, _ = verdict.decide(res(finding(claim="cache key ignores the locale"),
                                           finding(claim="writes the file before validating it", line=40)),
                                       CFG, 1, "block", self.CARRIED)
-        msg = verdict.message({"copilot": [{"lens": "correctness"}]}, issues, [], 1, 2, [])
-        self.assertEqual(msg.splitlines(), [
-            "[tagteam] Cross-review by copilot (correctness), round 1/2.",
-            "Blocking: fix each item below. If you disagree with one, say why in your reply; reviewers see your "
-            "reply next round.", "",
+        note = {**finding("minor", claim="the name shadows a builtin", line=3), "reviewers": ["agy"]}
+        msg = verdict.message({"copilot": [{"lens": "correctness"}], "agy": [{"lens": "tests"}]}, issues,
+                              [note] * 9, 1, 2, ["agy"])
+        self.assertEqual(msg.splitlines()[:12], [
+            "[tagteam] ✗ 1 to fix (copilot · round 1/2). Disagree? Say why; reviewers read your reply.", "",
             "1. [major] a.py:40: writes the file before validating it  (copilot)", "   Evidence: e", "   Fix: f", "",
-            "Suggestions (not blocking; fix when convenient):",
-            "1. [major] a.py:10: cache key ignores the locale  (copilot)", "   Evidence: e", "   Fix: f"])
+            "Not blocking; fix when convenient:",
+            "1. [major] a.py:10: cache key ignores the locale  (copilot)", "   Evidence: e", "   Fix: f", "",
+            "Minor notes (optional):"])
+        self.assertEqual(msg.count("[minor] a.py:3: the name shadows a builtin  (agy)\n   Evidence: e\n   Fix: f"), 9)
 
 
 class Flow(HookRig, unittest.TestCase):
@@ -181,7 +183,7 @@ class Background(HookRig, unittest.TestCase):
         self.start(agent="codex")
         self.stop(BUG, agent="codex")
         shown = self.start(agent="codex")                                     # suggestions: the model and the user
-        self.assertIn("Open suggestions from an earlier cross-review", shown["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("● 1 open suggestion, not blocking", shown["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(shown["systemMessage"], "[tagteam] ● 1 suggestion")
 
     def test_a_background_blocker_blocks_the_next_stop_instead_of_a_notice(self):
@@ -237,7 +239,7 @@ class Background(HookRig, unittest.TestCase):
     def test_the_next_prompt_gets_open_suggestions_as_context(self):
         self.start()
         self.stop(BUG)
-        context = ("[tagteam] Open suggestions from an earlier cross-review, not blocking; fix when convenient:\n"
+        context = ("[tagteam] ● 1 open suggestion, not blocking; fix when convenient:\n"
                    "1. [major] feature.py:1: the loop skips the last item  (copilot)\n   Evidence: e\n   Fix: f")
         self.assertEqual(self.start("next"), {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                                                      "additionalContext": context}})
@@ -245,8 +247,32 @@ class Background(HookRig, unittest.TestCase):
         self.assertEqual({a: json.loads(adapters.encode(a, "turn-start", sent)) for a in ("codex", "copilot", "agy")},
                          {"codex": {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": context}},
                           "copilot": {}, "agy": {}})
+        self.assertEqual(self.start("again"), {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                         "additionalContext": "[tagteam] ● 1 open suggestion (feature.py:1), not blocking; details sent "
+                                              "earlier."}})        # sent whole once, then one line
         self.stop(lines=19)                                  # fixed: re-checked in the background, nothing left
         self.assertEqual(self.start("after"), {})
+
+    def test_a_new_or_demoted_suggestion_is_sent_whole_beside_the_one_line_rest(self):
+        self.start()
+        self.stop(BUG)
+        self.start("seen")                                   # BUG sent whole
+        other = {**BUG, "file": "other.py", "claim": "the cache never expires"}
+        self.stop(other, name="other.py")
+        context = self.start("next")["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(context.splitlines(), [
+            "[tagteam] ● 2 open suggestions, not blocking; fix when convenient:",
+            "1. [major] other.py:1: the cache never expires  (copilot)", "   Evidence: e", "   Fix: f",
+            "Also open, sent earlier: feature.py:1"])
+
+    def test_suggestions_in_a_block_message_count_as_sent(self):
+        self.start()
+        self.stop(BUG)                                       # a suggestion, not shown to the author yet
+        out = self.stop({**BUG, "severity": "blocker", "claim": "crashes on empty input", "line": 9}, BUG, lines=200)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("the loop skips the last item", out["reason"])
+        self.assertEqual(self.start("next")["hookSpecificOutput"]["additionalContext"],
+                         "[tagteam] ● 1 open suggestion (feature.py:1), not blocking; details sent earlier.")
 
     def test_the_plan_gate_always_blocks(self):
         write_user_config("review.blocking.docs = false\n" + use_toml(["copilot"]))
