@@ -13,10 +13,9 @@ import sys
 import tempfile
 import time
 
-from . import changes, doctor, harnesses, health, limits, quota, router, sandbox, state
+from . import changes, doctor, harnesses, health, limits, quota, router, runner, sandbox, state
 
 TICK_S = 900
-AUTH_ERR = re.compile(r"unauthori[sz]ed|not logged in|log ?in|\b40[13]\b|authenticat|credentials", re.I)
 MAX_PROBES = 2                  # per tick, canaries included: each is a real request
 COPILOT_PER_DAY = 4             # premium requests
 BACKOFF_MIN, BACKOFF_MAX = 15, 360
@@ -220,7 +219,7 @@ def _probe_demoted(cfg, use, revs, found, now, budget, why, note):
         _back_off(e, now)                            # a pass too: if real work demotes it again, the next probe waits
         if status == "ok":
             why[n] = "probe passed"
-        elif AUTH_ERR.search(err or ""):
+        elif runner.AUTH_ERR.search(err or ""):
             e["auth"] = f"auth error on probe ({(err.strip().splitlines() or [''])[-1][:80]}) → log in to {n}"
         else:
             e.pop("auth", None)

@@ -643,15 +643,19 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
       `_clear_stale` walks the marked admin dirs, skips any path that is a symlink or whose `.git` isn't a file
       pointing back at that admin dir, and removes only through `git worktree remove` (no rmtree if git refuses).
       4 regression tests, each failing on the code before it.
-- [ ] A partial review closes findings nobody rechecked: `core._review` replaces `prior` with the merged findings
+- [x] A partial review closes findings nobody rechecked: `core._review` replaces `prior` with the merged findings
       when any reviewer returns, so a design suggestion on a changed file vanishes if the design reviewer failed
-      and the code reviewer passed. Close only findings whose artifact kind got a usable verdict.
+      and the code reviewer passed. Fixed (docs/ui-redesign.md unit 0): findings carry [slot, path] pairs and close
+      only when one of their slots got a usable verdict; only a fully covered verdict is cached; a failed slot is
+      owed, keeps the review point and is routed again. 5 regression tests (tests/test_coverage.py).
 - [ ] Canary re-enables a reviewer the real repo was never checked for: `sandbox.Watch` logs and swallows git
       errors, `after()` returns empty, `doctor.probe` reads that as clean (sandbox.py:230-250, doctor.py:112-125)
 - [ ] Canary write is lost when the user also edits the repo: `REPO_CHANGED` returns before `sandbox.written`,
       so heal logs inconclusive instead of latching (doctor.py:115-117, heal.py:273-287)
 - [ ] A review with no verdict still advances the baseline and clears `hold`: `covered` is true on the
       no-plan, skip, and all-failed returns (core.py:647 background, 539-548 foreground). Never retried.
+      All-failed is fixed (its slots are owed and held). No-plan and skip still advance on purpose: no retry can
+      fill a routing gap, and holding it would re-review the change at every Stop.
 - [ ] Codex blocking silently off when its tool hooks are unapproved: no Post, no `distrust`, `trusted` stays
       true, every file `unattributed`, every blocker demoted (ledger.py:236). Worse with the next item.
 - [ ] Codex trust snapshot keeps only the hooks the latest install changed, so stale approvals are forgotten

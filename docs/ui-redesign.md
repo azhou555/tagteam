@@ -171,7 +171,7 @@ as `level:who:what` items joined by `;`, empty when none, so existing scripts ke
 
 Each step ends in a check, and the first one makes the others small:
 
-0. Fix the partial-review bug above: a verdict closes only findings its covered assignments rechecked, and only
+0. [x] Fix the partial-review bug above: a verdict closes only findings its covered assignments rechecked, and only
    a fully covered verdict is cached. Regression cases, through the Stop handler: mixed-kind review with one
    kind timing out keeps that kind's suggestion open; a partial allow with no findings followed by an unchanged
    Stop re-reviews the uncovered slot; one eligible reviewer for a two-slot tier leaves `code/tests` uncovered;

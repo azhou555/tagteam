@@ -562,7 +562,7 @@ class OutsideEdit(unittest.TestCase):
         with mock.patch.object(harnesses, "detected", return_value=["copilot"]), \
                 mock.patch.object(core, "headroom_map", return_value={}), \
                 mock.patch.object(harnesses, "get", fake_harness(f"echo v2 > {plan}")):
-            action, msg, _, _ = core.review(ev, config.load(), s, [artifact], 1, "turn", limits.HELD)
+            action, msg, _, _, _ = core.review(ev, config.load(), s, [artifact], 1, "turn", limits.HELD)
         self.assertEqual(limits.disabled(), {})
         self.assertIn("⚠ your repo changed during review (see tagteam.log)", msg)
         self.assertEqual(state.read_jsonl(state.path("runs.jsonl"))[-1]["real_repo_changed"], [plan])
@@ -582,7 +582,7 @@ class NonGit(unittest.TestCase):
                 mock.patch.object(core, "headroom_map", return_value={}), \
                 mock.patch.object(harnesses, "get", fake_harness(f"echo y >> {notes}")):
             ev.cwd = d
-            action, msg, run_dir, open_issues = core.review(ev, config.load(), s, [artifact], 1, "turn", limits.HELD)
+            action, msg, run_dir, open_issues, _ = core.review(ev, config.load(), s, [artifact], 1, "turn", limits.HELD)
         self.assertEqual((action, run_dir, open_issues, limits.disabled()), ("allow", None, None, {}))
         self.assertIn(core.STOPPED_IN_PLACE, msg)
         write_user_config("")

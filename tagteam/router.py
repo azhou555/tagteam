@@ -21,8 +21,16 @@ def tier(kind, artifacts, rv):
     return "large" if sum(a["lines_changed"] for a in artifacts) >= rv["large_lines"] else "small"
 
 
-def needed(kind, artifacts, rv):
-    return rv["per_change"][tier(kind, artifacts, rv)]
+def needed(kind, artifacts, rv, held=()):
+    """Reviewers for `kind`: its tier's count, raised to reach any lens still owed from a partial review (`held`)."""
+    owed = [LENSES[kind].index(lens) + 1 for k, lens in held if k == kind and lens in LENSES[kind]]
+    return max([rv["per_change"][tier(kind, artifacts, rv)]] + owed)
+
+
+def expected(groups, rv, held=()):
+    """[(kind, lens)] this change should get, before any availability filtering; `held` = [(kind, lens)] owed."""
+    return [(kind, lens) for kind in ("plan", "design", "code") if groups.get(kind)
+            for lens in LENSES[kind][:needed(kind, groups[kind], rv, held)]]
 
 
 def candidates(author, cfg):
@@ -60,36 +68,36 @@ def eligible(author, cfg, headroom):
     return out
 
 
-def route(author, groups, cfg, headroom, load):
-    """groups: {kind: [artifact]}. Returns ({reviewer: [{kind, lens, artifacts}]}, reason); reason says why
-    the plan is empty (None when it isn't)."""
+def route(author, groups, cfg, headroom, load, held=()):
+    """groups: {kind: [artifact]}; held: [(kind, lens)] owed from a partial review. Returns
+    ({reviewer: [{kind, lens, artifacts}]}, reason); reason says why the plan is empty (None when it isn't)."""
     if not cfg["reviewers"].get("use"):
         return {}, "no reviewers configured"
-    plan = (_quota if cfg["routing"]["mode"] == "quota" else _ordered)(author, groups, cfg, headroom, load)
+    plan = (_quota if cfg["routing"]["mode"] == "quota" else _ordered)(author, groups, cfg, headroom, load, held)
     return plan, None if plan else "no listed reviewer is available"
 
 
-def _assign(groups, cfg, pick):
+def _assign(groups, cfg, pick, held):
     plan = {}
     for kind in ("plan", "design", "code"):
         arts = groups.get(kind)
         if arts:
-            for lens, a in zip(LENSES[kind], pick(kind, needed(kind, arts, cfg["review"]))):
+            for lens, a in zip(LENSES[kind], pick(kind, needed(kind, arts, cfg["review"], held))):
                 plan.setdefault(a, []).append({"kind": kind, "lens": lens, "artifacts": arts})
     return plan
 
 
-def _ordered(author, groups, cfg, headroom, load):
+def _ordered(author, groups, cfg, headroom, load, held):
     pool = sorted((a for a in candidates(author, cfg) if not quota.cooling(a)), key=health.is_demoted)  # stable
-    return _assign(groups, cfg, lambda kind, n: pool[:n])
+    return _assign(groups, cfg, lambda kind, n: pool[:n], held)
 
 
-def _quota(author, groups, cfg, headroom, load):
+def _quota(author, groups, cfg, headroom, load, held):
     r = cfg["routing"]["quota"]
     agents = r["agents"]
     pool = eligible(author, cfg, headroom)
     demoted = {a for a in pool if health.is_demoted(a)}
-    most = max((needed(k, arts, cfg["review"]) for k, arts in groups.items() if arts), default=0)
+    most = max((needed(k, arts, cfg["review"], held) for k, arts in groups.items() if arts), default=0)
     if len(pool) - len(demoted) >= most:
         pool = {a: h for a, h in pool.items() if a not in demoted}
     load = dict(load)
@@ -110,4 +118,4 @@ def _quota(author, groups, cfg, headroom, load):
         for a in picked:
             load[a] = load.get(a, 0) + 1
         return picked
-    return _assign(groups, cfg, pick)
+    return _assign(groups, cfg, pick, held)

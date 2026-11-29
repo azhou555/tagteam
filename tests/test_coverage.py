@@ -1,0 +1,121 @@
+"""A partial review closes only what it re-checked, caches nothing, and keeps the review point for a retry."""
+import pathlib
+import unittest
+from unittest import mock
+
+from tests.helpers import FULL, HookRig, finding, sh, state, use_toml
+
+from tagteam import core, runner
+
+DOC = "docs/notes.md"
+QUOTA = ('routing.mode = "quota"\nreview.per_change.docs = 1\n'       # agy takes design, copilot code,
+         'review.blocking.docs = false\n')                          # in the background
+
+
+def approve():
+    return {"verdict": "approve", "summary": "", "findings": []}
+
+
+class Coverage(HookRig, unittest.TestCase):
+    def setUp(self):
+        self.n = 0
+
+    def tearDown(self):
+        self.unrig()
+
+    def start(self):
+        self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="add feature"))
+
+    def edit(self, code=True, doc=True):
+        self.n += 1
+        if code:
+            pathlib.Path(self.repo, "feature.py").write_text(f"a = {self.n}\n" * 20)
+        if doc:
+            pathlib.Path(self.repo, "docs").mkdir(exist_ok=True)
+            pathlib.Path(self.repo, DOC).write_text(f"# Notes {self.n}\n" + "line\n" * 10)
+
+    def stop(self, results=None, timeout=()):
+        def run_all(jobs, cfg, cwd, run_dir, deadline, on_done=None):
+            self.calls.append(jobs)
+            out = {r: ({"reviewer": r, "ok": r not in timeout, "timed_out": r in timeout, "duration": 240},
+                       None if r in timeout else (results or {}).get(r, approve())) for r in jobs}
+            for r, (meta, _) in out.items():
+                on_done(r, meta)
+            return out
+        with mock.patch.object(runner, "run_all", run_all):
+            return self.run_hook("claude", "x", self.claude("Stop", stop_hook_active=True, last_assistant_message="done"))
+
+    def session(self):
+        return state.read_json(state.path("sessions", "claude-sess1.json"))
+
+    def last_run(self):
+        return state.read_jsonl(state.path("runs.jsonl"))[-1]
+
+    def design_note(self):
+        return {"verdict": "changes_requested", "summary": "",
+                "findings": [finding(file=DOC, line=1, claim="the notes contradict the spec")]}
+
+    def test_a_timed_out_kind_keeps_its_suggestion_open(self):
+        self.rig(QUOTA + use_toml(["copilot", "agy"]), small_blocks=False)
+        self.start()
+        self.edit()
+        self.stop({"agy": self.design_note()})
+        self.assertEqual([f["claim"] for f in self.session()["prior"]], ["the notes contradict the spec"])
+        self.edit()
+        self.stop(timeout=("agy",))                          # code re-checked, design not
+        self.assertIn("agy", self.calls[-1])
+        self.assertEqual([f["claim"] for f in self.session()["prior"]], ["the notes contradict the spec"])
+
+    def test_a_partial_allow_reviews_the_missing_slot_at_an_unchanged_stop(self):
+        self.rig(QUOTA + use_toml(["copilot", "agy"]), small_blocks=False)
+        self.start()
+        self.edit()
+        self.stop(timeout=("agy",))
+        self.start()                                         # the next prompt keeps the owed review point
+        self.stop()                                          # nothing changed since
+        self.assertEqual(len(self.calls), 2)
+        self.assertIn("design", self.calls[-1]["agy"])
+
+    def test_one_reviewer_for_a_two_slot_tier_leaves_tests_uncovered_and_uncached(self):
+        self.rig(use_toml(["copilot"]))
+        self.start()
+        pathlib.Path(self.repo, "feature.py").write_text("a = 1\n" * 200)       # large: two slots
+        self.stop()
+        slots = {(a["kind"], a["lens"]): a for a in self.last_run().get("assignments", [])}
+        self.assertIn(("code", "tests"), slots)
+        self.assertEqual(slots[("code", "correctness")]["outcome"], "ok")
+        self.assertEqual((slots[("code", "tests")]["reviewer"], slots[("code", "tests")]["outcome"]),
+                         (None, "excluded"))
+        self.assertFalse(self.session().get("digests"))
+        self.stop()                                          # a gap no retry can fill holds nothing
+        self.assertEqual(len(self.calls), 1)
+
+    def test_a_code_only_verdict_leaves_open_a_design_finding_from_a_mixed_assignment(self):
+        self.rig(QUOTA + use_toml(["copilot", "agy"]), small_blocks=False)
+        self.start()
+        self.edit()
+        with mock.patch.object(core, "headroom_map", return_value={**FULL, "agy": 0.0}):   # agy out of quota:
+            self.stop({"copilot": self.design_note()})       # copilot holds code/correctness and design/design
+        self.assertEqual(self.calls[-1].keys(), {"copilot"})
+        self.edit()
+        self.stop(timeout=("agy",))                          # copilot re-checks code only
+        self.assertEqual(self.calls[-1].keys(), {"copilot", "agy"})
+        self.assertEqual([f["claim"] for f in self.session()["prior"]], ["the notes contradict the spec"])
+
+    def test_a_smaller_diff_on_the_same_paths_still_reruns_the_owed_tests_slot(self):
+        self.rig(use_toml(["copilot", "agy"]))
+        base = [f"a{i} = {i}\n" for i in range(100)]
+        pathlib.Path(self.repo, "feature.py").write_text("".join(base))
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "feature")
+        self.start()
+        changed = [f"a{i} = -{i}\n" for i in range(80)] + base[80:]
+        pathlib.Path(self.repo, "feature.py").write_text("".join(changed))      # 160 lines: large
+        self.stop(timeout=("agy",))
+        pathlib.Path(self.repo, "feature.py").write_text("".join(base[:40] + changed[40:]))   # 80 lines: small
+        self.stop()
+        self.assertEqual(sorted(self.calls[-1]), ["agy", "copilot"])     # code/tests is still owed
+
+
+if __name__ == "__main__":
+    unittest.main()

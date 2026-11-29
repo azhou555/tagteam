@@ -534,6 +534,7 @@ class Guards(HookRig, unittest.TestCase):
         self.assertEqual(seen, [limits.BUSY])
 
     def test_same_plan_twice_is_reviewed_once(self):
+        write_user_config(use_toml(["copilot", "agy"]))     # a plan takes two slots; only a full verdict is cached
         self.start()
         plan = {"hook_event_name": "PreToolUse", "tool_name": "ExitPlanMode", "session_id": "sess1",
                 "cwd": self.repo, "tool_input": {"plan": "1. do a thing\n2. do another\n"}}

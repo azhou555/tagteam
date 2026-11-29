@@ -14,6 +14,7 @@ from . import harnesses, limits, quota, resources, state
 RUBRICS = tomllib.loads(resources.text("rubrics.toml"))
 QUOTA_ERR = re.compile(r"rate.?limit|quota|usage limit|too many requests|\b429\b|insufficient (credits|balance)|"
                        r"limit (reached|exceeded)|out of credits", re.I)
+AUTH_ERR = re.compile(r"unauthori[sz]ed|not logged in|log ?in|\b40[13]\b|authenticat|credentials", re.I)
 
 
 DENIED = re.compile(r'\{"action":\s*"([a-z_]+)"')     # agy's `denied_actions` entries

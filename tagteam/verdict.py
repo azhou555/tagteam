@@ -14,13 +14,14 @@ def same(a, b):
 
 
 def dedupe(findings):
-    """Same issue -> keep the most severe; remember who agreed."""
+    """Same issue -> keep the most severe; remember who agreed and every [slot, path] that raised it."""
     kept = []
     for f in sorted(findings, key=lambda f: (RANK[f["severity"]], -f["confidence"])):
         dup = next((k for k in kept if same(k, f)), None)
         if dup:
             dup["reviewers"] = sorted(set(dup["reviewers"]) | {f["reviewer"]})
             dup["confidence"] = max(dup["confidence"], f["confidence"])
+            dup["pairs"] = sorted(map(list, {*map(tuple, dup.get("pairs", [])), *map(tuple, f.get("pairs", []))}))
         else:
             kept.append({**f, "reviewers": [f["reviewer"]]})
     return kept
