@@ -311,6 +311,18 @@ class FollowThrough(HookRig, unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(state.read_json(sf)["round"], 3)
 
+    def test_a_modified_redo_nobody_could_review_keeps_the_reopened_blocker(self):
+        def failing(jobs, cfg, cwd, run_dir, deadline, on_done=None):
+            self.calls.append(jobs)
+            return {r: ({"reviewer": r, "ok": False, "duration": 1}, None) for r in jobs}
+        self.start()
+        self.stop(issues(1))                                 # block
+        pathlib.Path(self.repo, "feature.py").unlink()
+        self.stop(change=False)                              # revert: the blocker moves aside
+        pathlib.Path(self.repo, "feature.py").write_text("changed = True\n" * 20)   # a different redo
+        self.stop(change=False, runner_fn=failing)           # every reviewer fails
+        self.assertEqual(len(self.session()["prior"]), 1)
+
     def test_plan_gate_silent_allow_still_resets(self):
         self.start()
         issue = finding("blocker", file="(proposed plan)", line=None, claim="step three is missing a rollback")

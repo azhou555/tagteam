@@ -680,8 +680,8 @@ def _turn_end(ev, cfg, lock, fd):
     if run_dir is None and action == "allow" and not open_issues:   # no round spent: diff already passed, or a state-error notice
         return {"action": action, "message": msg} if msg else None
 
-    if open_issues is None:                          # no verdict: what was open stays open, even after a confirm
-        open_issues = s.get("prior") or []           # round; the next change re-checks it
+    if open_issues is None:                          # no verdict: what was open (reopened by a redo, too) stays
+        open_issues = prior                          # open, even after a confirm round; the next change re-checks it
     elif confirm:                                    # the last word on the blocking cycle: what's left stays a suggestion
         open_issues = verdict.demote(open_issues)
 
