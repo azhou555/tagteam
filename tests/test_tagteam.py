@@ -90,6 +90,25 @@ class Changes(unittest.TestCase):
         arts = changes.diff_trees(repo, base, changes.snapshot(repo), [])
         self.assertEqual([(a["path"], a["status"]) for a in arts], [("a.py", "deleted")])
 
+    def test_a_huge_text_diff_is_cut_and_bad_bytes_dont_crash(self):
+        """A .run installer: no NUL up front, so git diffs its binary payload as text."""
+        repo = make_repo()
+        base = changes.snapshot(repo)
+        pathlib.Path(repo, "x.run").write_bytes(b"#!/bin/sh\n" + b"\xa3\xff payload\n" * 5000)
+        with mock.patch.object(changes, "MAX_DIFF_BYTES", 4096):
+            [a] = changes.diff_trees(repo, base, changes.snapshot(repo), [])
+        self.assertEqual((a["path"], a["lines_changed"]), ("x.run", 5001))
+        self.assertTrue(a["diff"].startswith("diff --git a/x.run b/x.run"))
+        self.assertLess(len(a["diff"]), 4096 + 100)
+        self.assertTrue(a["diff"].endswith("[diff cut at 4096 bytes]"))
+
+    def test_a_small_diff_is_whole(self):
+        repo = make_repo()
+        base = changes.snapshot(repo)
+        pathlib.Path(repo, "a.py").write_text("x = 2\n")
+        [a] = changes.diff_trees(repo, base, changes.snapshot(repo), [])
+        self.assertTrue(a["diff"].endswith("+x = 2\n"))
+
     def test_snapshot_tolerates_crlf_under_safecrlf(self):
         repo = make_repo()
         sh(repo, "git", "config", "core.autocrlf", "input")
@@ -457,6 +476,15 @@ class EndToEnd(HookRig, unittest.TestCase):
             out = self.run_hook("codex", "x", self.claude("Stop", last_assistant_message="done", **CODEX))
         self.assertEqual(out.get("systemMessage"), "[tagteam] ✓ passed")
         self.assertNotIn("hook error", state.path("tagteam.log").read_text())
+
+    def test_a_hook_error_logs_a_bounded_message(self):
+        self.run_hook("codex", "x", self.claude("UserPromptSubmit", prompt="add feature", **CODEX))
+        with mock.patch.object(core, "HANDLERS", {"turn-end": mock.Mock(side_effect=ValueError("x" * 100000))}), \
+                mock.patch("tagteam.desktop.alert"):
+            self.run_hook("codex", "x", self.claude("Stop", last_assistant_message="done", **CODEX))
+        [entry] = [json.loads(line) for line in state.path("tagteam.log").read_text().splitlines()
+                   if '"hook error"' in line]
+        self.assertEqual(len(entry["error"]), 2000)
 
     def test_copilot_allow_stays_silent(self):
         p = {"sessionId": "c2", "cwd": self.repo, "prompt": "write code"}

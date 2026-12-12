@@ -676,3 +676,15 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
       stopped runs (live.py:389); trip-count races in heal (limits.py:238, heal.py:239-244); latch lost when
       both trips.json writes fail (limits.py:185); Pre snapshot has no timeout (ledger.py:114-118); merges via
       Bash count as own (ledger.py:142-146); verdict cache ignores ownership (core.py:240-253)
+
+## 5.4 GB tagteam.log (2026-12-11)
+
+- [x] Root cause: a `.run` installer (shell script + binary payload, no NUL up front) diffs as text; `diff_trees`
+      fetched the whole ~1 GB diff, strict UTF-8 decode raised, and `cli.py` logged `repr(e)` with the full bytes.
+      5 such lines were 5.4 GB.
+- [x] `changes.capped_diff`: per-file diff streamed and cut at 1 MiB, decoded leniently (review text only;
+      `git()` stays strict since heal's `_json_at` relies on a decode failure to leave a config file alone)
+- [x] `error=repr(e)[:2000]` in all three `cli.py` error logs
+- [x] Tests: huge non-UTF-8 "text" diff is cut and doesn't crash (fails on old code with the same
+      UnicodeDecodeError); hook error entry is bounded. Full suite 555 OK.
+- [x] Trimmed the 5 oversized lines from `~/.tagteam/state/tagteam.log` (889 kept); `~/.tagteam` 5.4 GB → 25 MB

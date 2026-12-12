@@ -8,12 +8,31 @@ import subprocess
 import tempfile
 
 
+MAX_DIFF_BYTES = 1 << 20      # one file's diff; reviewers see at most max_diff_chars of it anyway
+
+
 def git(repo, *args, env=None, check=True):
     r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
                        env={**os.environ, **(env or {})})
     if check and r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()}")
     return r.stdout
+
+
+def capped_diff(repo, *args):
+    """`git diff` text cut at MAX_DIFF_BYTES. Git diffs a file as text when its first 8000 bytes hold no NUL
+    (a .run installer: a script with a binary payload), so a 1 GB "text" diff must not load whole."""
+    with subprocess.Popen(["git", "-C", str(repo), "diff", *args], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as p:
+        out = p.stdout.read(MAX_DIFF_BYTES + 1)
+        cut = len(out) > MAX_DIFF_BYTES
+        if cut:
+            p.kill()
+        err = p.stderr.read()
+    if p.returncode != 0 and not cut:
+        raise RuntimeError(f"git diff {' '.join(args)}: {err.decode(errors='replace').strip()}")
+    text = out[:MAX_DIFF_BYTES].decode(errors="replace")
+    return text + f"\n... [diff cut at {MAX_DIFF_BYTES} bytes]" if cut else text
 
 
 def repo_root(cwd):
@@ -69,7 +88,7 @@ def blob_diff(repo, rel, a, b):
     if not stat.strip():                             # e.g. an empty file created: absent and empty share one blob
         return 0, ""
     added, deleted = stat.split("\t")[:2]
-    text = git(repo, "diff", a, b).replace(f"a/{a}", f"a/{rel}").replace(f"b/{b}", f"b/{rel}")
+    text = capped_diff(repo, a, b).replace(f"a/{a}", f"a/{rel}").replace(f"b/{b}", f"b/{rel}")
     return (None if added == "-" else int(added) + int(deleted)), text
 
 
@@ -101,7 +120,7 @@ def diff_trees(repo, base, head, ignore):
     for code, rel in zip(fields[::2], fields[1::2]):
         status[rel] = {"A": "added", "D": "deleted"}.get(code, "modified")
     return [{"path": rel, "status": status.get(rel, "modified"), "lines_changed": n,
-             "diff": git(repo, "diff", "--no-renames", base, head, "--", rel)}
+             "diff": capped_diff(repo, "--no-renames", base, head, "--", rel)}
             for rel, n in lines.items() if n is not None and not ignored(rel, ignore)]
 
 
