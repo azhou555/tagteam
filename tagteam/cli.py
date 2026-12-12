@@ -50,7 +50,7 @@ def hook(agent, phase):
         except Exception:
             pass
     except Exception as e:
-        state.log("hook error", agent=agent, phase=phase, error=repr(e)[:2000], tb=traceback.format_exc()[-2000:])
+        state.log("hook error", agent=agent, phase=phase, error=repr(e), tb=traceback.format_exc()[-2000:])
         try:
             live.note_error()
         except Exception:
@@ -74,7 +74,7 @@ def background(job):
     try:
         core.background(job, alarm=True)
     except Exception as e:
-        state.log("background review error", error=repr(e)[:2000], tb=traceback.format_exc()[-2000:])
+        state.log("background review error", error=repr(e), tb=traceback.format_exc()[-2000:])
         try:
             live.note_error()
         except Exception:
@@ -86,7 +86,7 @@ def heal_tick():
     try:
         heal.tick(config.load())
     except Exception as e:
-        state.log("heal tick error", error=repr(e)[:2000], tb=traceback.format_exc()[-2000:])
+        state.log("heal tick error", error=repr(e), tb=traceback.format_exc()[-2000:])
 
 
 def check(agent, phase):

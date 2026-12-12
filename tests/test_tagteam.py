@@ -7,6 +7,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import warnings
@@ -101,6 +102,27 @@ class Changes(unittest.TestCase):
         self.assertTrue(a["diff"].startswith("diff --git a/x.run b/x.run"))
         self.assertLess(len(a["diff"]), 4096 + 100)
         self.assertTrue(a["diff"].endswith("[diff cut at 4096 bytes]"))
+
+    def test_a_diff_driver_flooding_stderr_cant_block(self):
+        """Stdout is read before anything else; a full stderr pipe would stall the driver forever."""
+        repo = make_repo()
+        base = changes.snapshot(repo)
+        pathlib.Path(repo, "a.py").write_text("x = 2\n")
+        driver = pathlib.Path(repo, "..", f"{os.path.basename(repo)}-driver.sh")
+        driver.write_text("#!/bin/sh\nhead -c 1048576 /dev/zero | tr '\\0' e >&2\necho patch\n")
+        driver.chmod(0o755)
+        got = []
+        with mock.patch.dict(os.environ, {"GIT_EXTERNAL_DIFF": str(driver)}):
+            t = threading.Thread(target=lambda: got.append(changes.capped_diff(repo, base, changes.snapshot(repo))),
+                                 daemon=True)
+            t.start()
+            t.join(20)
+        self.assertEqual(got, ["patch\n"])
+
+    def test_log_fields_are_bounded(self):
+        state.log("x", error="e" * 100000, n=3)
+        last = json.loads(state.path("tagteam.log").read_text().splitlines()[-1])
+        self.assertEqual((len(last["error"]), last["n"]), (state.LOG_FIELD_MAX, 3))
 
     def test_a_small_diff_is_whole(self):
         repo = make_repo()

@@ -22,15 +22,17 @@ def git(repo, *args, env=None, check=True):
 def capped_diff(repo, *args):
     """`git diff` text cut at MAX_DIFF_BYTES. Git diffs a file as text when its first 8000 bytes hold no NUL
     (a .run installer: a script with a binary payload), so a 1 GB "text" diff must not load whole."""
-    with subprocess.Popen(["git", "-C", str(repo), "diff", *args], stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE) as p:
-        out = p.stdout.read(MAX_DIFF_BYTES + 1)
+    with tempfile.TemporaryFile() as err, \
+            subprocess.Popen(["git", "-C", str(repo), "diff", *args], stdout=subprocess.PIPE, stderr=err) as p:
+        out = p.stdout.read(MAX_DIFF_BYTES + 1)      # stderr is a file, not a pipe: a chatty diff driver can't block this
         cut = len(out) > MAX_DIFF_BYTES
         if cut:
             p.kill()
-        err = p.stderr.read()
+        p.wait()
+        err.seek(0)
+        why = err.read(4000).decode(errors="replace").strip()
     if p.returncode != 0 and not cut:
-        raise RuntimeError(f"git diff {' '.join(args)}: {err.decode(errors='replace').strip()}")
+        raise RuntimeError(f"git diff {' '.join(args)}: {why}")
     text = out[:MAX_DIFF_BYTES].decode(errors="replace")
     return text + f"\n... [diff cut at {MAX_DIFF_BYTES} bytes]" if cut else text
 
