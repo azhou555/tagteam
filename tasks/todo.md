@@ -684,9 +684,10 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
       5 such lines were 5.4 GB.
 - [x] `changes.capped_diff`: per-file diff streamed and cut at 1 MiB, decoded leniently (review text only;
       `git()` stays strict since heal's `_json_at` relies on a decode failure to leave a config file alone)
-- [x] `state.log` cuts every string field at 2000 chars (covers every `repr(e)` caller); heal's probe/canary
-      error text cut the same way. Review round: stderr goes to a temp file so a chatty diff driver can't
-      deadlock the capped stdout read (regression test hangs on the pipe version)
+- [x] `state.log` cuts every string at 2000 chars and every list/dict at 2000 entries, nested and `msg` too
+      (covers every `repr(e)` caller)
+- [x] Review rounds: stderr is drained by a thread that keeps its first 4000 bytes and discards the rest, so a
+      chatty diff driver can't deadlock the capped stdout read or fill memory or disk
 - [x] Tests: huge non-UTF-8 "text" diff is cut and doesn't crash (fails on old code with the same
-      UnicodeDecodeError); hook error entry is bounded. Full suite 557 OK.
+      UnicodeDecodeError); hook error entry is bounded. Full suite 558 OK.
 - [x] Trimmed the 5 oversized lines from `~/.tagteam/state/tagteam.log` (889 kept); `~/.tagteam` 5.4 GB → 25 MB

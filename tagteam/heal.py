@@ -215,7 +215,7 @@ def _probe_demoted(cfg, use, revs, found, now, budget, why, note):
             status, err = doctor.probe(n, cfg)
         except Exception as x:                       # the request may be spent: it counts, and backs off
             state.log("probe failed", reviewer=n, error=repr(x))
-            status, err = "failed", repr(x)[:state.LOG_FIELD_MAX]
+            status, err = "failed", repr(x)
         _back_off(e, now)                            # a pass too: if real work demotes it again, the next probe waits
         if status == "ok":
             why[n] = "probe passed"
@@ -249,7 +249,7 @@ def _canary_disabled(cfg, use, revs, found, now, budget, why, note):
             detail = _canary(n, cfg, repo, marker_dir, trips, note)
         except Exception as x:                       # e.g. a non-UTF-8 config at HEAD: inconclusive, like any error
             state.log("canary failed", reviewer=n, error=repr(x))
-            detail = f"inconclusive: {x!r}"[:state.LOG_FIELD_MAX]
+            detail = f"inconclusive: {x!r}"
         finally:
             shutil.rmtree(marker_dir, ignore_errors=True)
         if detail is None:

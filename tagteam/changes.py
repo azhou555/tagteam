@@ -6,6 +6,7 @@ import pathlib
 import shutil
 import subprocess
 import tempfile
+import threading
 
 
 MAX_DIFF_BYTES = 1 << 20      # one file's diff; reviewers see at most max_diff_chars of it anyway
@@ -19,18 +20,29 @@ def git(repo, *args, env=None, check=True):
     return r.stdout
 
 
+def _drain(stream, head, keep=4000):
+    """Read `stream` to EOF, keeping only its first `keep` bytes in `head`."""
+    while chunk := stream.read(65536):
+        if keep > 0:
+            head.append(chunk[:keep])
+            keep -= len(chunk)
+
+
 def capped_diff(repo, *args):
     """`git diff` text cut at MAX_DIFF_BYTES. Git diffs a file as text when its first 8000 bytes hold no NUL
     (a .run installer: a script with a binary payload), so a 1 GB "text" diff must not load whole."""
-    with tempfile.TemporaryFile() as err, \
-            subprocess.Popen(["git", "-C", str(repo), "diff", *args], stdout=subprocess.PIPE, stderr=err) as p:
-        out = p.stdout.read(MAX_DIFF_BYTES + 1)      # stderr is a file, not a pipe: a chatty diff driver can't block this
+    with subprocess.Popen(["git", "-C", str(repo), "diff", *args], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as p:
+        head = []
+        drain = threading.Thread(target=_drain, args=(p.stderr, head), daemon=True)   # a chatty diff driver
+        drain.start()                                # can neither block on a full pipe nor fill memory or disk
+        out = p.stdout.read(MAX_DIFF_BYTES + 1)
         cut = len(out) > MAX_DIFF_BYTES
         if cut:
             p.kill()
         p.wait()
-        err.seek(0)
-        why = err.read(4000).decode(errors="replace").strip()
+        drain.join()
+        why = b"".join(head).decode(errors="replace").strip()
     if p.returncode != 0 and not cut:
         raise RuntimeError(f"git diff {' '.join(args)}: {why}")
     text = out[:MAX_DIFF_BYTES].decode(errors="replace")

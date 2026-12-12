@@ -77,7 +77,17 @@ LOG_FIELD_MAX = 2000
 
 
 def log(msg, **kw):
-    """Each string field is cut at LOG_FIELD_MAX: an exception's repr can hold a whole input (a UnicodeDecodeError
-    keeps every byte it failed on), and five of those once grew this log to 5.4 GB."""
-    kw = {k: v[:LOG_FIELD_MAX] if isinstance(v, str) else v for k, v in kw.items()}
-    append_jsonl(path("tagteam.log"), {"ts": time.time(), "msg": msg, **kw})
+    """Every string, nested ones too, is cut at LOG_FIELD_MAX and every list or dict at LOG_FIELD_MAX entries: an
+    exception's repr can hold a whole input (a UnicodeDecodeError keeps every byte it failed on), and five of those
+    once grew this log to 5.4 GB."""
+    append_jsonl(path("tagteam.log"), _bounded({"ts": time.time(), "msg": msg, **kw}))
+
+
+def _bounded(v):
+    if isinstance(v, str):
+        return v[:LOG_FIELD_MAX]
+    if isinstance(v, dict):
+        return {str(k)[:LOG_FIELD_MAX]: _bounded(x) for k, x in list(v.items())[:LOG_FIELD_MAX]}
+    if isinstance(v, (list, tuple, set, frozenset)):
+        return [_bounded(x) for x in list(v)[:LOG_FIELD_MAX]]
+    return v

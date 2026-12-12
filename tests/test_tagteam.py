@@ -119,10 +119,27 @@ class Changes(unittest.TestCase):
             t.join(20)
         self.assertEqual(got, ["patch\n"])
 
-    def test_log_fields_are_bounded(self):
-        state.log("x", error="e" * 100000, n=3)
+    def test_a_failing_diff_driver_keeps_only_the_head_of_its_stderr(self):
+        repo = make_repo()
+        base = changes.snapshot(repo)
+        pathlib.Path(repo, "a.py").write_text("x = 2\n")
+        driver = pathlib.Path(repo, "..", f"{os.path.basename(repo)}-driver.sh")
+        driver.write_text("#!/bin/sh\nhead -c 8388608 /dev/zero | tr '\\0' e >&2\nexit 1\n")
+        driver.chmod(0o755)
+        with mock.patch.dict(os.environ, {"GIT_EXTERNAL_DIFF": str(driver)}), \
+                self.assertRaises(RuntimeError) as cm:
+            changes.capped_diff(repo, base, changes.snapshot(repo))
+        self.assertIn("eeee", str(cm.exception))
+        self.assertLess(len(str(cm.exception)), 4000 + 300)
+
+    def test_log_fields_are_bounded_nested_too(self):
+        big, cap = "e" * 100000, state.LOG_FIELD_MAX
+        state.log(big, error=big, n=3, git=[big, {"why": big}], outside={big: big}, many=list(range(cap * 2)))
         last = json.loads(state.path("tagteam.log").read_text().splitlines()[-1])
-        self.assertEqual((len(last["error"]), last["n"]), (state.LOG_FIELD_MAX, 3))
+        self.assertEqual((len(last["msg"]), len(last["error"]), last["n"]), (cap, cap, 3))
+        self.assertEqual([len(last["git"][0]), len(last["git"][1]["why"])], [cap, cap])
+        self.assertEqual([(len(k), len(v)) for k, v in last["outside"].items()], [(cap, cap)])
+        self.assertEqual(len(last["many"]), cap)
 
     def test_a_small_diff_is_whole(self):
         repo = make_repo()
