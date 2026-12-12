@@ -1,9 +1,11 @@
 """Detect what a turn changed by diffing working-tree snapshots, not by trusting tool names."""
+import contextlib
 import fnmatch
 import hashlib
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -32,14 +34,15 @@ def capped_diff(repo, *args):
     """`git diff` text cut at MAX_DIFF_BYTES. Git diffs a file as text when its first 8000 bytes hold no NUL
     (a .run installer: a script with a binary payload), so a 1 GB "text" diff must not load whole."""
     with subprocess.Popen(["git", "-C", str(repo), "diff", *args], stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE) as p:
+                          stderr=subprocess.PIPE, start_new_session=True) as p:
         head = []
         drain = threading.Thread(target=_drain, args=(p.stderr, head), daemon=True)   # a chatty diff driver
         drain.start()                                # can neither block on a full pipe nor fill memory or disk
         out = p.stdout.read(MAX_DIFF_BYTES + 1)
         cut = len(out) > MAX_DIFF_BYTES
-        if cut:
-            p.kill()
+        if cut:                                      # the group: a diff driver holding stderr open must go too
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(p.pid, signal.SIGKILL)
         p.wait()
         drain.join()
         why = b"".join(head).decode(errors="replace").strip()

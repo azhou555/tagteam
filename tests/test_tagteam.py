@@ -119,6 +119,20 @@ class Changes(unittest.TestCase):
             t.join(20)
         self.assertEqual(got, ["patch\n"])
 
+    def test_a_diff_driver_past_the_cap_holding_stderr_open_is_killed(self):
+        repo = make_repo()
+        base = changes.snapshot(repo)
+        pathlib.Path(repo, "a.py").write_text("x = 2\n")
+        driver = pathlib.Path(repo, "..", f"{os.path.basename(repo)}-driver.sh")
+        driver.write_text("#!/bin/sh\nhead -c 100000 /dev/zero | tr '\\0' p\nsleep 60\n")
+        driver.chmod(0o755)
+        t0 = time.time()
+        with mock.patch.dict(os.environ, {"GIT_EXTERNAL_DIFF": str(driver)}), \
+                mock.patch.object(changes, "MAX_DIFF_BYTES", 4096):
+            text = changes.capped_diff(repo, base, changes.snapshot(repo))
+        self.assertLess(time.time() - t0, 10)
+        self.assertTrue(text.endswith("[diff cut at 4096 bytes]"))
+
     def test_a_failing_diff_driver_keeps_only_the_head_of_its_stderr(self):
         repo = make_repo()
         base = changes.snapshot(repo)
