@@ -358,7 +358,7 @@ def _prune(cfg, now, note):
     for r in state.read_jsonl(state.path("runs.jsonl"), now - RECENT_S):
         req = state.read_json(runs / str(r.get("run_id")) / "request.json", {})
         repo = r.get("repo") or (req.get("repo") if isinstance(req, dict) else None)
-        if isinstance(repo, str) and repo:
+        if isinstance(repo, str) and os.path.isdir(repo):       # a deleted repo has no worktrees left to prune
             repos.add(repo)
     if gone:
         note(None, "pruned", f"{gone} run dirs older than 30 days")

@@ -372,10 +372,18 @@ class Tick(Rig, unittest.TestCase):
         self.assertEqual(calls[0][:2], (repo, 10000))
         self.assertIn(sandbox._registry_lock(repo), calls[0][2])
 
-    def test_prune_skips_a_broken_repo(self):
+    def test_prune_skips_a_deleted_repo_quietly(self):
         state.write_json(state.path("runs", "r1", "request.json"), {"repo": "/nonexistent/repo"})
         state.append_jsonl(state.path("runs.jsonl"), {"ts": time.time(), "run_id": "r1"})
         self.assertEqual(heal.tick(cfg()), [])
+        self.assertNotIn("stale worktrees not pruned", [r["msg"] for r in state.read_jsonl(state.path("tagteam.log"))])
+
+    def test_prune_logs_a_repo_that_is_there_but_broken(self):
+        broken = tempfile.mkdtemp()                  # a directory, but not a git repo
+        state.write_json(state.path("runs", "r1", "request.json"), {"repo": broken})
+        state.append_jsonl(state.path("runs.jsonl"), {"ts": time.time(), "run_id": "r1"})
+        self.assertEqual(heal.tick(cfg()), [])
+        self.assertIn("stale worktrees not pruned", state.path("tagteam.log").read_text())
 
     def test_migrated_entry_finds_its_repo_through_request_json(self):
         ts = time.time() - 10 * DAY
