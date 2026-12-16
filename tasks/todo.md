@@ -192,7 +192,7 @@ Verify:
       CGWindowList (no screenshot permission): a 79px Control Center item appears per display when SwiftBar loads.
 
 ## Phase 8: Packaging for teams (2026-10-26)
-Spec: `docs/superpowers/specs/2026-10-26-packaging-design.md`.
+Spec: `docs/specs/2026-10-26-packaging-design.md`.
 - [x] Installable package and `tagteam` console script; hooks, status line and menu bar call the installed executable
 - [x] Harness registry (claude, codex, copilot, agy); `--check`-gated migration of old checkout-style hooks
 - [x] New config shape with a legacy shim; a repo file can only tighten; `tagteam config`

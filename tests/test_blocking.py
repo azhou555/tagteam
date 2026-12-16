@@ -61,6 +61,7 @@ class Gates(unittest.TestCase):
             "1. [major] a.py:10: cache key ignores the locale  (copilot)", "   Evidence: e", "   Fix: f", "",
             "Minor notes (optional):"])
         self.assertEqual(msg.count("[minor] a.py:3: the name shadows a builtin  (agy)\n   Evidence: e\n   Fix: f"), 9)
+        self.assertTrue(msg.endswith("\n\n" + verdict.CLOSE))     # the author's answer to the user comes last
 
 
 class Flow(HookRig, unittest.TestCase):

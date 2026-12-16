@@ -1,6 +1,6 @@
 # Self-healing tagteam Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> Work through the tasks in order. Each step is a checkbox (`- [ ]`): tick it when its check passes.
 
 **Goal:** Reviews keep flowing without the user. Failing reviewers are covered by a fallback or demoted. Broken
 breakers recover through probes and canaries. The user sees only what tagteam can't fix.
@@ -13,7 +13,7 @@ in `core._review` inside the existing sandbox block. The views (`live.py`, `doct
 
 **Tech Stack:** Python 3.11+ stdlib only. Tests use `unittest` + `unittest.mock`.
 
-**Spec:** `docs/superpowers/specs/2026-11-19-self-healing-design.md`
+**Spec:** `docs/specs/2026-11-19-self-healing-design.md`
 
 ## Global Constraints
 

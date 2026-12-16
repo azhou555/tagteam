@@ -6,7 +6,7 @@ Copilot CLI, or Antigravity (`agy`). Review work is sharded across the three
 non-author agents rather than broadcast to all of them.
 
 This is the original design (2026-10-25). Packaging, the config shape, reviewer consent and the loop limits
-changed later: see [docs/superpowers/specs/2026-10-26-packaging-design.md](docs/superpowers/specs/2026-10-26-packaging-design.md).
+changed later: see [docs/specs/2026-10-26-packaging-design.md](docs/specs/2026-10-26-packaging-design.md).
 Where the two differ, the spec wins.
 
 ## 0. Verified environment (2026-10-25)

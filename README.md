@@ -13,7 +13,7 @@ Everything stays on your machine. tagteam calls the agent apps you already have 
 it makes no calls to model providers of its own and sends nothing anywhere else.
 
 Design notes: [DESIGN.md](DESIGN.md) and
-[the packaging spec](docs/superpowers/specs/2026-10-26-packaging-design.md).
+[the packaging spec](docs/specs/2026-10-26-packaging-design.md).
 
 ## Install
 
@@ -107,7 +107,9 @@ blocking = { small = false, large = true, high_risk = true, docs = true }   # th
   `limits.max_rounds_per_turn` rounds plus a last confirm review. The confirm review can't block, so it runs
   in the background and its result shows in the status line. The message to the author has a one-line
   header, `[tagteam] ✗ 3 to fix (codex, agy · round 2/2). Disagree? Say why; reviewers read your reply.`, then
-  every finding whole (claim, location, evidence, fix), suggestions and minor notes included.
+  every finding whole (claim, location, evidence, fix), suggestions and minor notes included. It ends by
+  asking the author to finish with a short answer to your request, so that answer stays the last thing you
+  read instead of sitting above the review.
 - **Non-blocking review.** The turn ends at once; in Claude Code the status line shows `tagteam ⟳`. The
   review runs on its own, against the tree the turn ended with, and spends none of the
   turn's rounds. Its issues become suggestions (`● Suggestions: N issues, not blocking`). At the start of the

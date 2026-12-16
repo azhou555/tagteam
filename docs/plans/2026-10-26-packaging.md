@@ -1,6 +1,6 @@
 # tagteam for Teams: Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> Work through the tasks in order. Each step is a checkbox (`- [ ]`): tick it when its check passes.
 
 **Goal:** Make tagteam installable and safe for company use:
 - a packaged CLI with per-harness modules
@@ -18,7 +18,7 @@
 **Tech Stack:** Python ≥3.11, stdlib only at runtime. `unittest`. Packaged with `pyproject.toml` (hatchling
 build backend); installed with `uv tool install` or `pipx`.
 
-**Spec:** `docs/superpowers/specs/2026-10-26-packaging-design.md`
+**Spec:** `docs/specs/2026-10-26-packaging-design.md`
 
 **Out of scope here:** Phase 5 (Cursor, OpenCode, Kiro, Pi). Each needs its spike first (spec §7); write
 one short plan per harness after its spike, using the Task 2 interfaces. The spec §1 degrade path is also

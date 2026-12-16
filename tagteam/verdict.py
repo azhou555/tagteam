@@ -86,6 +86,11 @@ def key(f):
                         ).hexdigest()[:12]
 
 
+# The block lands after the author's answer to the user, so its reply would bury that answer: ask for it last.
+CLOSE = ("When done, keep your reply to the reviewers brief, then end with a short answer to the user's request "
+         "(what was done and the result, fixes included). Your last message is what the user reads.")
+
+
 def message(assignments, issues, advisory, round_no, max_rounds, failed):
     """The block reason: a one-line header, then every finding whole (the author fixes better with all of it)."""
     who = ", ".join(r for r in assignments if r not in failed)
@@ -96,7 +101,7 @@ def message(assignments, issues, advisory, round_no, max_rounds, failed):
                         ("Minor notes (optional):", advisory)):
         if part:
             lines += ["", title] + items(part)
-    return "\n".join(lines)
+    return "\n".join(lines + ["", CLOSE])
 
 
 def suggestions(advise, sent, session=None):
