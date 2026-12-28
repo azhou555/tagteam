@@ -672,6 +672,9 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
       uncommitted hook that caused the trip isn't tested (doctor.py:103)
 - [ ] Outside paths shown to reviewers as `~/...` aren't expanded back, so own blockers on them read as not-own
       (runner.py:42-62, verdict.py:50)
+- [x] A git that refuses to answer (Xcode license, bad config, foreign owner) read as "no repo" and skipped the review
+      in silence. Fixed: `changes.repo_root` raises, so the hook says "not reviewed".
+- [x] A Codex tool hook missing from hooks.json read as trusted. Fixed: `hook_trust(events)` calls it unapproved.
 - [ ] Smaller: stopped review outside git never retried (core.py:58-60); `settle` lacks a repo check
       (core.py:652); failed Edit on an outside file is reviewed in full (claude.py:41-43); outside-file digest
       taken after the reviewer read it (core.py:577-616); truncated worktree diffs point at files absent from

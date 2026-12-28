@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest import mock
 
-from tests.helpers import CFG, HookRig, finding, make_repo, shown, state, use_toml, write_user_config  # noqa: F401
+from tests.helpers import CFG, DESKTOP, HookRig, failing_git, finding, make_repo, shown, state, use_toml, write_user_config  # noqa: F401
 
 from tagteam import config, limits, live, quota, router, runner
 
@@ -403,6 +403,19 @@ class Guards(HookRig, unittest.TestCase):
         with mock.patch.object(self.core.changes, "snapshot", side_effect=RuntimeError("boom")):
             out = self.stop()
         self.assertEqual(out["systemMessage"], "[tagteam] ■ not reviewed: hook error, see tagteam.log")
+
+    def test_git_failing_from_the_start_of_the_turn_says_not_reviewed(self):
+        with failing_git():
+            self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="go"))
+            self.assertIn("hook failed", DESKTOP[0])             # a prompt hook shows no message in the agent
+            out = self.stop()
+        self.assertEqual(out["systemMessage"], "[tagteam] ■ not reviewed: hook error, see tagteam.log")
+        self.assertIn("Xcode license", json.dumps(state.read_jsonl(state.path("tagteam.log"))))
+
+    def test_a_folder_outside_any_repo_is_not_an_error(self):
+        self.repo = tempfile.mkdtemp()
+        self.start()
+        self.assertEqual((self.stop(), DESKTOP), ({}, []))
 
     def test_unreadable_safety_list_fails_closed(self):
         for name in ("disabled.json", "cooldowns.json"):

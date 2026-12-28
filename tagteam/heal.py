@@ -300,7 +300,7 @@ def _trip_repo(name):
         if isinstance(run_id, str) and re.fullmatch(r"[\w-]+", run_id):
             req = state.read_json(state.path("runs", run_id, "request.json"), {})
             repo, via_run = req.get("repo") if isinstance(req, dict) else None, True
-    if not (isinstance(repo, str) and os.path.isdir(repo) and changes.repo_root(repo)):
+    if not (isinstance(repo, str) and os.path.isdir(repo) and changes.repo_root(repo, strict=False)):
         return None
     if via_run:
         limits.set_repo(name, repo)                  # before pruning takes the run dir

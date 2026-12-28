@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest import mock
 
-from tests.helpers import FIX, HookRig, finding, sh, use_toml  # isort: skip (sets TAGTEAM_HOME before tagteam imports)
+from tests.helpers import FIX, HookRig, failing_git, finding, sh, use_toml  # isort: skip (sets TAGTEAM_HOME before tagteam imports)
 from tagteam import adapters, core, ledger, live, runner, state  # noqa: E402
 from tagteam.harnesses import codex as codex_h  # noqa: E402
 
@@ -458,6 +458,15 @@ class Attribution(Session, unittest.TestCase):
         self.assertEqual(self.stop_with({"copilot": BLOCKER("link.py")})["decision"], "block")
 
 
+class GitFailure(Session, unittest.TestCase):
+    def test_a_write_whose_hooks_both_failed_still_blocks(self):
+        self.prompt()
+        with failing_git():
+            self.write(self.p("mine.py"), FEATURE)
+        with mock.patch.object(runner, "run_all", self.fake_run_all({"copilot": BLOCKER("mine.py")})):
+            self.assertEqual(self.stop().get("decision"), "block")
+
+
 class Codex(Session, unittest.TestCase):
     """Codex sends Claude-shaped Pre and Post payloads with `tool_use_id`; its edits come through apply_patch."""
 
@@ -567,6 +576,18 @@ class Codex(Session, unittest.TestCase):
         self.approve("user_prompt_submit", "stop", "pre_tool_use")
         self.assertEqual(self.unrecorded_turn({"copilot": BLOCKER("mine.py")}).get("decision"), "block")
         self.assertTrue(self.shadow()["fallback"])
+
+    def test_a_blocker_blocks_when_a_tool_hook_is_missing(self):
+        for event in ("PreToolUse", "PostToolUse"):
+            with self.subTest(event):
+                self.unrig()
+                self.setUp()
+                self.install_hooks()
+                data = json.loads(codex_h.PATH.read_text())
+                del data["hooks"][event]
+                codex_h.PATH.write_text(json.dumps(data))
+                self.approve()
+                self.assertEqual(self.unrecorded_turn({"copilot": BLOCKER("mine.py")}).get("decision"), "block")
 
     def test_approving_the_hooks_mid_turn_does_not_vouch_for_earlier_writes(self):
         self.install_hooks()

@@ -61,11 +61,15 @@ def save_trust_snapshot(before=None):
 def hook_trust(events=None):
     """Whether Codex runs tagteam's hooks (only those for `events`, when given): "unapproved" (a hook has no
     approval), "stale" (approval predates the install that changed the hook, so Codex skips it), "trusted", or None
-    when we can't tell. Codex's own hash is never recomputed."""
+    when we can't tell. An event in `events` whose hook is missing beside our others is "unapproved". Codex's own
+    hash is never recomputed."""
     try:
         keys, records = _our_keys(events), _records()
+        missing = any(not _our_keys((e,)) for e in events or ()) and _our_keys()
     except (OSError, ValueError):
         return None
+    if missing:
+        return "unapproved"
     if not keys:
         return None
     if any(_hash(records, k) is None for k in keys):

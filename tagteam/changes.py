@@ -52,10 +52,20 @@ def capped_diff(repo, *args):
     return text + f"\n... [diff cut at {MAX_DIFF_BYTES} bytes]" if cut else text
 
 
-def repo_root(cwd):
-    r = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"],
-                       capture_output=True, text=True)
-    return r.stdout.strip() if r.returncode == 0 else None
+NO_REPO = ("not a git repository", "must be run in a work tree", "cannot change to")
+
+
+def repo_root(cwd, strict=True):
+    """The work tree `cwd` is in, or None when it is in none. A git that can't say (an unaccepted Xcode license, a
+    broken config, a repo owned by someone else) raises: read as "no repo", it would skip the review in silence.
+    With strict=False that is None too."""
+    r = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                       env={**os.environ, "LC_ALL": "C"})                 # NO_REPO is git's English
+    if r.returncode == 0:
+        return r.stdout.strip()
+    if strict and not any(why in r.stderr for why in NO_REPO):
+        raise RuntimeError(f"git rev-parse --show-toplevel: {r.stderr.strip()}")
+    return None
 
 
 def in_repo(path, repo):

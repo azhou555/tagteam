@@ -77,6 +77,14 @@ def make_repo():
     return os.path.realpath(d)
 
 
+def failing_git(said="You have not agreed to the Xcode license agreements.", rc=69):
+    """A patch that puts a `git` first on PATH that refuses every command."""
+    d = pathlib.Path(tempfile.mkdtemp())
+    (d / "git").write_text(f"#!/bin/sh\necho '{said}' >&2\nexit {rc}\n")
+    (d / "git").chmod(0o755)
+    return mock.patch.dict(os.environ, PATH=f"{d}{os.pathsep}{os.environ['PATH']}")
+
+
 def art(path, lines=10, risk="normal", kind="code"):
     return {"path": path, "lines_changed": lines, "risk": risk, "kind": kind, "diff": "", "status": "modified"}
 
