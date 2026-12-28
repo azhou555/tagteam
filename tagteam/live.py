@@ -529,7 +529,7 @@ def watch(once=False):
         time.sleep(1)
 
 
-TEXT = "#1D1D1F,#F2F2F2"                             # SwiftBar grays out a row with no click, submenu or color
+TEXT = "#1D1D1F,#F2F2F2"                             # a row with no click and no color is disabled, even one with a submenu
 
 
 def _sb(text, **params):
@@ -577,7 +577,7 @@ def _finding_rows(f, label, depth):
     at = at if len(at) <= 24 else "…" + at[-23:]                       # the line number is at the end
     small = {"size": 11, "color": "gray"}
     facts = (f.get("severity"), ", ".join(f.get("reviewers") or []), label)
-    rows = [_row(depth, _cut(f.get("claim"), 44), badge=_quote(at)), _row(sub, _loc(f), size=12, color=TEXT),
+    rows = [_row(depth, _cut(f.get("claim"), 44), badge=_quote(at), color=TEXT), _row(sub, _loc(f), size=12, color=TEXT),
             _row(sub, " · ".join(x for x in facts if x), **small)]
     for name, text in (("", f.get("claim")), ("Evidence", f.get("evidence")), ("Fix", f.get("suggested_fix"))):
         parts = textwrap.wrap(str(text or ""), 72)
@@ -595,7 +595,7 @@ def _section(kind, title, found, cap=5):
     for label, f in found[:cap]:
         rows += _finding_rows(f, label, 0)
     if found[cap:]:
-        rows.append(_sb(f"{len(found) - cap} more…"))
+        rows.append(_sb(f"{len(found) - cap} more…", color=TEXT))
         for label, f in found[cap:]:
             rows += _finding_rows(f, label, 1)
     return rows + ["---"]
@@ -633,7 +633,7 @@ def _running_rows(r, now):
     run = CODE["running"]
     names = [r["author"], *r["reviewers"]]
     return [_sb_icons(f":{run['sf']}: {_dot(r['author'])} → {', '.join(map(_dot, r['reviewers']))}",
-                      [run["hex"], *_agent_colors(names)], badge=_quote(_dur(now - r["started"]))),
+                      [run["hex"], *_agent_colors(names)], badge=_quote(_dur(now - r["started"])), color=TEXT),
             _sb(f"--{_doing(r)}", size=12, color=TEXT),
             _sb(f"--{_progress(r, now)}", size=12, color=TEXT)]
 
@@ -650,7 +650,7 @@ def _recent_row(r, now):
 
 
 def _stat_rows(today, week, now):
-    rows = [_sb(f"{_plural(len(today), 'review')} today")]
+    rows = [_sb(f"{_plural(len(today), 'review')} today", color=TEXT)]
     for key, label in (("author", "by author"), ("reviewers", "by reviewer")):
         if today:
             rows.append(_sb_icons(f"--{label}: {_counts(today, key, _dot)}",
@@ -689,11 +689,11 @@ def render_swiftbar(now=None, recent=8):
     if running:
         lines.append("---")
     if notes := _minor_notes(now):
-        lines.append(_sb(_plural(len(notes), "minor note")))
+        lines.append(_sb(_plural(len(notes), "minor note"), color=TEXT))
         for label, f in notes:
             lines += _finding_rows(f, label, 1)
     today, week = _today_and_week(now)
-    lines.append(_sb("Recent reviews"))
+    lines.append(_sb("Recent reviews", color=TEXT))
     lines += [_recent_row(r, now) for r in week[-recent:][::-1]] or [_sb("--none yet")]
     lines += [*_stat_rows(today, week, now), "---"]
     from . import install

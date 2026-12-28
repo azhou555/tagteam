@@ -759,7 +759,7 @@ class Live(unittest.TestCase):
 
     def test_swiftbar_problems_come_first_and_click_to_their_fix(self):
         self.assertTrue(live.render_swiftbar().startswith(':person.2.fill: | tooltip="tagteam: all is well"'))
-        self.assertEqual(live.render_swiftbar().splitlines()[2], "Recent reviews")   # all-ok health is hidden
+        self.assertEqual(live.render_swiftbar().splitlines()[2], f"Recent reviews | color={live.TEXT}")   # all-ok health is hidden
         write_user_config(use_toml(["copilot", "agy", "codex"]))
         health.save(self.NEED)
         quota.cooldown("codex", 15)
@@ -775,7 +775,7 @@ class Live(unittest.TestCase):
                                      r'color=\S+ tooltip="[^"]*tagteam doctor --clear" 'r"bash=\S+ (param\d=\S+ )*param\d=\"doctor\" param\d=\"--clear\" terminal=true$")
         self.assertIn("▲ hooks: 1 hook error in 24h → see tagteam.log", out[i + 4])
         self.assertIn('bash=/usr/bin/open param1=-t', out[i + 4])
-        self.assertLess(i, out.index("Recent reviews"))
+        self.assertLess(i, out.index(f"Recent reviews | color={live.TEXT}"))
 
     def test_watch_lists_problems_first(self):
         self.assertNotIn("Problems", live.render_watch())

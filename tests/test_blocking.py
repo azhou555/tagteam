@@ -481,11 +481,11 @@ class Surfaces(unittest.TestCase):
         i = next(i for i, ln in enumerate(out) if ": 1 to fix | " in ln)
         self.assertIn(live.CODE["blocked"]["hex"], out[i])
         self.assertEqual(out[i + 1:i + 9], [
-            'drops the last row | badge="a.py:10"', f"--a.py:10 | {text}", f"--blocker · claude s | {gray}",
+            'drops the last row | badge="a.py:10" color=' + live.TEXT, f"--a.py:10 | {text}", f"--blocker · claude s | {gray}",
             f"--drops the last row | {text}", f"--Evidence | {gray}", f"--e | {text}", f"--Fix | {gray}", f"--f | {text}"])
         self.assertIn(": 1 suggestion | ", out[i + 10])
         self.assertIn(live.CODE["suggestions"]["hex"], out[i + 10])
-        self.assertEqual(out[i + 11], 'name is unclear | badge="b.py:10"')
+        self.assertEqual(out[i + 11], 'name is unclear | badge="b.py:10" color=' + live.TEXT)
 
     def test_menu_bar_rows_stay_short_and_keep_the_full_text(self):
         claim = 'a "quoted" claim | with\na newline ' + "and more words " * 20
@@ -497,12 +497,25 @@ class Surfaces(unittest.TestCase):
         for ln in body:
             self.assertLessEqual(len(ln.split(" | ")[0]), 80, ln)
         row = next(i for i, ln in enumerate(out) if ln.startswith("a 'quoted'") or ln.startswith('a "quoted"'))
-        self.assertRegex(out[row], r'^a "quoted" claim ¦ with a newline .*… \| badge="….*py:10"$')
+        self.assertRegex(out[row], r'^a "quoted" claim ¦ with a newline .*… \| badge="….*py:10" color=')
         shown = " ".join(ln[2:].split(" | ")[0] for ln in out[row + 3:] if ln.startswith("--"))
         self.assertIn(" ".join(claim.replace("|", "¦").split()), shown)
         problem = next(ln for ln in body if ln.startswith("■"))
         self.assertIn("very long reason " * 20 + "(claude s)", problem)                 # whole in the tooltip
         self.assertIn("tooltip=\"■ not reviewed: broken 'config' ", problem)
+
+    def test_menu_bar_submenu_rows_stay_enabled(self):
+        state.write_json(state.path("sessions", "claude-s.json"), {"prior": [
+            {**finding(file="a.py", line=i), "gate": "advise"} for i in range(7)]})
+        live.record_run(self.run_rec(run_id="r9"))
+        state.write_json(state.path("runs", "r9", "verdict.json"), {"advisory": [finding("nit")]})
+        with self.running():
+            out = live.render_swiftbar().splitlines()
+        depth = lambda ln: (len(ln) - len(ln.lstrip("-"))) // 2  # noqa: E731
+        parents = [a for a, b in zip(out, out[1:]) if a.strip("-") and b.strip("-") and depth(b) > depth(a)]
+        self.assertEqual(len(parents), 13)      # 7 findings, "2 more…", a running review, the notes and one note, recent, counts
+        for ln in parents:                      # SwiftBar's in-place update disables a row with no color and no click
+            self.assertIn(f"color={live.TEXT}", ln)
 
     def test_menu_bar_text_cannot_pass_for_a_submenu_marker(self):
         state.write_json(state.path("sessions", "claude-s.json"), {"prior": [
@@ -523,10 +536,10 @@ class Surfaces(unittest.TestCase):
         rows = [l for l in out if l.startswith("issue ")]
         more = [l for l in out if l.startswith("--issue ") and "badge=" in l]
         self.assertEqual((len(rows), len(more)), (5, 5))                # past 5, a submenu
-        self.assertIn("5 more…", out)
+        self.assertIn(f"5 more… | color={live.TEXT}", out)
         self.assertIn(f"----f | size=12 color={live.TEXT}", out)
-        i = out.index("1 minor note")
-        self.assertEqual(out[i + 1], '--a typo in the docstring | badge="c.py:10"')
+        i = out.index(f"1 minor note | color={live.TEXT}")
+        self.assertEqual(out[i + 1], '--a typo in the docstring | badge="c.py:10" color=' + live.TEXT)
         self.assertIn("----nit · agy · claude s | size=11 color=gray", out[i + 2:i + 5])
 
     def test_status_command(self):
