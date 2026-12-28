@@ -8,7 +8,7 @@ import sys
 import time
 import traceback
 
-from . import adapters, changes, config, core, desktop, doctor, harnesses, heal, health, install, live, quota, state
+from . import adapters, changes, config, core, desktop, doctor, harnesses, heal, health, install, ledger, live, quota, state
 
 
 def hook(agent, phase):
@@ -52,6 +52,11 @@ def hook(agent, phase):
         except Exception:
             pass
         out = "{}"
+        try:
+            if ev is not None and ev.phase in ("pre", "touch") and agent in ledger.AUTHORS:
+                ledger.distrust(ev)                  # the call went unrecorded
+        except Exception:
+            pass
         try:
             if ev is not None and ev.phase in ("turn-end", "plan-gate"):
                 out = _not_reviewed(ev, "hook error")
@@ -181,7 +186,7 @@ def status(days):
 
 def show_config():
     try:
-        cfg, sources = config.load_with_sources(core.changes.repo_root(os.getcwd()), note_legacy=True)
+        cfg, sources = config.load_with_sources(core.changes.repo_root(os.getcwd(), strict=False), note_legacy=True)
     except config.ConfigError as e:
         print(f"config error: {e}", file=sys.stderr)
         return 1
@@ -275,7 +280,7 @@ def main(argv=None):
     elif a.cmd == "dismiss":
         try:
             session, n = core.dismiss(changes.repo_root(os.getcwd()), a.where, a.reason, a.session)
-        except ValueError as e:
+        except (ValueError, RuntimeError) as e:
             sys.exit(str(e))
         print(f"dismissed {n} suggestion{'s' if n != 1 else ''} at {a.where} ({session})")
     elif a.cmd == "uninstall":

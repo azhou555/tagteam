@@ -1,4 +1,5 @@
 import json
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -7,8 +8,8 @@ import time
 import unittest
 from unittest import mock
 
-from tests.helpers import CFG  # isort: skip (sets TAGTEAM_HOME before tagteam imports)
-from tagteam import quota, runner  # noqa: E402
+from tests.helpers import CFG, failing_git  # isort: skip (sets TAGTEAM_HOME before tagteam imports)
+from tagteam import changes, quota, runner  # noqa: E402
 from tagteam.harnesses import get  # noqa: E402
 
 DENIED_OUT = json.dumps({"status": "SUCCESS", "response": "", "denied_actions": [{"action": "read_file",
@@ -39,6 +40,27 @@ class AgyWorktreeRead(unittest.TestCase):
         git(repo, "init", "-q")                       # a real .git directory is already inside the workspace
         self.assertNotIn("--settings", get("agy").reviewer.argv("P", {}, "/w", 100, repo)[0])
         self.assertNotIn("--settings", get("agy").reviewer.argv("P", {}, "/w", 100, tempfile.mkdtemp())[0])
+
+
+class RepoRoot(unittest.TestCase):
+    def test_only_a_folder_without_a_work_tree_has_no_repo(self):
+        plain, repo, bare = (os.path.realpath(tempfile.mkdtemp()) for _ in range(3))
+        git(repo, "init", "-q")
+        git(bare, "init", "-q", "--bare")
+        self.assertEqual(changes.repo_root(repo), repo)
+        for cwd in (plain, bare, f"{repo}/.git", f"{plain}/gone"):
+            self.assertIsNone(changes.repo_root(cwd), cwd)
+
+    def test_a_git_that_refuses_to_answer_is_an_error(self):
+        repo = tempfile.mkdtemp()
+        git(repo, "init", "-q")
+        with failing_git(), self.assertRaisesRegex(RuntimeError, "Xcode license"):
+            changes.repo_root(repo)
+        with open(f"{repo}/.git/config", "a") as f:
+            f.write("[bad")
+        with self.assertRaisesRegex(RuntimeError, "bad config"):
+            changes.repo_root(repo)
+        self.assertIsNone(changes.repo_root(repo, strict=False))
 
 
 class RunOne(unittest.TestCase):

@@ -512,7 +512,7 @@ def _gone(f, repo):
     path = f["file"] if os.path.isabs(f["file"]) else os.path.join(repo, f["file"])
     if not os.path.lexists(path):                    # a dangling tracked symlink is still a file
         return True
-    owner = changes.repo_root(os.path.dirname(path)) or repo     # a nested worktree judges its own files
+    owner = changes.repo_root(os.path.dirname(path), strict=False) or repo     # a nested worktree judges its own files
     return subprocess.run(["git", "-C", owner, "check-ignore", "-q", path], capture_output=True).returncode == 0
 
 
