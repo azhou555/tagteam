@@ -15,7 +15,7 @@ from unittest import mock
 
 from tests.helpers import HookRig, finding, make_repo, sh, state, use_toml, write_user_config
 
-from tagteam import changes, config, core, harnesses, health, limits, router, runner, sandbox
+from tagteam import changes, config, core, harnesses, health, limits, quota, router, runner, sandbox
 from tagteam.harnesses.base import Reviewer, no_usage
 
 APPROVE = {"verdict": "approve", "summary": "", "findings": []}
@@ -259,6 +259,42 @@ class EndToEnd(HookRig, unittest.TestCase):
                                        agy=(["sh", "-c", "echo x > pwned.txt"], crash))
         self.assertEqual(out.get("decision"), "block")
         self.assertEqual(list(limits.disabled()), ["agy"])
+
+    def test_a_failure_that_cannot_be_recorded_keeps_the_peers_blocker_and_the_write_check(self):
+        def crash():
+            raise ValueError("unparseable")
+        clis = {"copilot": (["true"], lambda: BLOCK), "agy": (["sh", "-c", "echo x > pwned.txt"], crash)}
+        for broken in ("failure count", "log"):
+            with self.subTest(broken):
+                self.unrig()
+                self.setUp()
+                state.path("disabled.json").unlink(missing_ok=True)
+                if broken == "log":
+                    state.path("tagteam.log").unlink(missing_ok=True)
+                    state.path("tagteam.log").mkdir()
+                else:
+                    state.path("failures.json").write_text('{"agy": "1"}')
+                self.assertEqual(self.stop_with_reviewers(**clis).get("decision"), "block")
+                self.assertEqual(list(limits.disabled()), ["agy"])
+
+    def test_a_fallback_that_cannot_start_does_not_drop_a_peers_blocker(self):
+        out = self.stop_with_reviewers(copilot=(["true"], lambda: BLOCK), agy=(["/nonexistent/agy"], lambda: APPROVE),
+                                       codex=(["/nonexistent/codex"], lambda: APPROVE))
+        self.assertEqual(out.get("decision"), "block")
+        last = state.read_jsonl(state.path("runs.jsonl"))[-1]
+        self.assertEqual((last["fallback_for"], sorted(last["failed"])), ({"codex": "agy"}, ["agy", "codex"]))
+
+    def test_a_result_file_that_cannot_be_written_costs_neither_the_verdict_nor_a_second_failure(self):
+        real = state.write_json
+
+        def write_json(p, data):
+            if pathlib.Path(p).name == "result.json":
+                raise OSError("disk full")
+            real(p, data)
+        with mock.patch.object(state, "write_json", write_json):
+            out = self.stop_with_reviewers(copilot=(["true"], lambda: BLOCK), agy=(["true"], lambda: None))
+        self.assertEqual(out.get("decision"), "block")
+        self.assertFalse(quota.cooling("agy"))       # one failure: two would pause it
 
     def test_a_review_where_every_reviewer_crashed_is_not_reviewed(self):
         out = self.stop_with_reviewers(copilot=(["/nonexistent/copilot"], lambda: APPROVE),

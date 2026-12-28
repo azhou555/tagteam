@@ -97,7 +97,7 @@ def note_result(reviewer, ok, cfg):
             state.log("reviewer failed twice in a row; paused", reviewer=reviewer,
                       minutes=cfg["limits"]["cooldown_min"])
             quota.cooldown(reviewer, cfg["limits"]["cooldown_min"])
-    except OSError as e:
+    except Exception as e:                           # a malformed count too: the review matters more
         state.log("failure count not updated", reviewer=reviewer, error=repr(e))
 
 

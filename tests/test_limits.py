@@ -386,6 +386,14 @@ class Guards(HookRig, unittest.TestCase):
         self.assertEqual(out["systemMessage"], "[tagteam] ■ not reviewed: hook error, see tagteam.log")
         self.assertIn("hook error", [r["msg"] for r in state.read_jsonl(state.path("tagteam.log"), 0)])
 
+    def test_a_hook_error_says_not_reviewed_even_when_the_log_cannot_be_written(self):
+        self.start()
+        state.path("tagteam.log").unlink(missing_ok=True)
+        state.path("tagteam.log").mkdir()
+        with mock.patch.object(self.core.changes, "snapshot", side_effect=RuntimeError("boom")):
+            out = self.stop()
+        self.assertEqual(out["systemMessage"], "[tagteam] ■ not reviewed: hook error, see tagteam.log")
+
     def test_unreadable_safety_list_fails_closed(self):
         for name in ("disabled.json", "cooldowns.json"):
             with self.subTest(name):

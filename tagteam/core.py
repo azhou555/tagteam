@@ -85,6 +85,7 @@ def turn_start(ev, cfg):
             "dismissed": [_relative(f, repo) for f in prev.get("dismissed") or []] if prev.get("repo") == repo else [],
             "sent": sorted({verdict.key(f) for f in advise}),
         })
+    _ledger(ev, cfg, lambda: ledger.check_hooks(ev))
     if advise:
         return {"action": "context", "notice": notice,
                 "message": verdict.suggestions(advise, sent, _session_file(ev).stem)}

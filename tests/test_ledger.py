@@ -562,6 +562,30 @@ class Codex(Session, unittest.TestCase):
         self.reinstall("/opt/tagteam")
         self.assertEqual(self.unrecorded_turn({"copilot": BLOCKER("mine.py")}).get("decision"), "block")
 
+    def test_a_blocker_blocks_when_codex_skips_only_the_post_hook(self):
+        self.install_hooks()
+        self.approve("user_prompt_submit", "stop", "pre_tool_use")
+        self.assertEqual(self.unrecorded_turn({"copilot": BLOCKER("mine.py")}).get("decision"), "block")
+        self.assertTrue(self.shadow()["fallback"])
+
+    def test_approving_the_hooks_mid_turn_does_not_vouch_for_earlier_writes(self):
+        self.install_hooks()
+        self.approve("user_prompt_submit", "stop")
+        self.run_hook("codex", "x", self.codex("UserPromptSubmit", prompt="go"))
+        pathlib.Path(self.p("mine.py")).write_text(FEATURE)
+        self.approve()
+        self.assertEqual(self.stop_with({"copilot": BLOCKER("mine.py")}).get("decision"), "block")
+
+    def test_approving_the_hooks_in_a_fix_round_does_not_vouch_for_its_earlier_writes(self):
+        self.install_hooks()
+        self.approve("user_prompt_submit", "stop")
+        self.assertEqual(self.unrecorded_turn({"copilot": BLOCKER("mine.py")}).get("decision"), "block")
+        pathlib.Path(self.p("fix.py")).write_text(FEATURE)                       # the fix, still unrecorded
+        self.approve()
+        out = self.stop_with({r: BLOCKER("fix.py") for r in ("copilot", "agy")})
+        self.assertEqual(out.get("decision"), "block")
+        self.assertIn("fix.py", out["reason"].split("Not blocking")[0])
+
     def test_a_write_outside_approved_tool_hooks_is_not_the_sessions_own(self):
         self.install_hooks()
         self.approve()
