@@ -302,6 +302,19 @@ class CodexTrust(unittest.TestCase):
         self.records({**{k: "sha256:approved" for k in codex_h._our_keys()}, stop: "sha256:new"})
         self.assertEqual(codex_h.hook_trust(), "trusted")                             # re-approving Stop is enough
 
+    def test_a_second_install_still_knows_the_first_ones_stale_approvals(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            codex_h.install("/bin/tagteam", 100, dry_run=False)
+            self.records({k: "sha256:approved" for k in codex_h._our_keys()})
+            codex_h.install("/opt/tagteam", 100, dry_run=False)                       # every hook changes
+            codex_h.install("/opt/tagteam", 540, dry_run=False)                       # then only Stop's timeout
+        self.assertEqual(codex_h.waiting(), 4)
+        stop = next(k for k in codex_h._our_keys() if ":stop:" in k)
+        self.records({**{k: "sha256:approved" for k in codex_h._our_keys()}, stop: "sha256:new"})
+        self.assertEqual((codex_h.hook_trust(), codex_h.waiting()), ("stale", 3))     # approving Stop isn't enough
+        self.records({k: "sha256:new" for k in codex_h._our_keys()})
+        self.assertEqual(codex_h.hook_trust(), "trusted")
+
     def test_unreadable_files(self):
         self.cfg.write_text("not [ toml")
         self.assertIsNone(codex_h.hook_trust())

@@ -16,7 +16,7 @@ import json
 import os
 import time
 
-from . import changes, limits, state
+from . import changes, harnesses, limits, state
 from .adapters import extract_paths
 
 TTL = 86400
@@ -129,6 +129,13 @@ def distrust(ev):
     _update(ev, lambda d: d.update(untrusted=time.time()))
 
 
+def _hooks_skipped(ev):
+    """True when the agent skips the hooks that record calls until the user approves them: no call on record then
+    says nothing about who wrote."""
+    trust = harnesses.get(ev.agent).hook_trust
+    return bool(trust) and trust(("PreToolUse", "PostToolUse")) in ("unapproved", "stale")
+
+
 def post(ev, cfg):
     call_id = ev.call["id"]
     p = ((state.read_json(_file(ev)) or {}).get("pending") or {}).get(call_id)
@@ -221,6 +228,8 @@ def owners(ev, cfg, s, base, since, head, artifacts):
     vouch for this window and every change counts as the session's own, as before the ledger. Logs one shadow.jsonl
     line either way."""
     repo = s.get("repo")
+    if _hooks_skipped(ev):
+        distrust(ev)                                 # stamped, so a held window stays untrusted after the approval
     d, calls = _window(ev, since)
     in_repo = [a for a in artifacts if not os.path.isabs(a["path"])]
     blobs = changes.tree_deltas(repo, base, head) if repo and base and head and in_repo else {}

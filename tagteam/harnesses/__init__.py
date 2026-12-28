@@ -15,7 +15,7 @@ class Harness:
     reviewer: Reviewer | None
     hooks_path: Callable                    # () -> where this agent's tagteam hooks live
     logged_in: Callable                     # () -> True / False / None (can't tell cheaply and offline)
-    hook_trust: Callable | None = None      # () -> True / False / None; only agents that gate new hooks
+    hook_trust: Callable | None = None      # (events=None) -> "unapproved" | "stale" | "trusted" | None
 
 
 def _on_path(cli):
