@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -10,6 +12,7 @@ from unittest import mock
 
 from tests.helpers import FIX, HookRig, finding, sh, use_toml  # isort: skip (sets TAGTEAM_HOME before tagteam imports)
 from tagteam import adapters, core, ledger, live, runner, state  # noqa: E402
+from tagteam.harnesses import codex as codex_h  # noqa: E402
 
 HELLO = "ce013625030ba8dba906f756967f9e9ca394464a"          # git hash-object of "hello\n"
 FEATURE = "def f(x):\n    return x[0]\n" * 4
@@ -522,6 +525,65 @@ class Codex(Session, unittest.TestCase):
                                                tool_response={}))
         out = self.stop_with({"copilot": BLOCKER("editor.py")})
         self.assertEqual(out["decision"], "block")                               # can't vouch: as before the ledger
+
+    def install_hooks(self):
+        """tagteam's real Codex hooks in a throwaway hooks.json, none approved yet."""
+        d = pathlib.Path(tempfile.mkdtemp())
+        for name, file in (("PATH", "hooks.json"), ("CONFIG", "config.toml")):
+            p = mock.patch.object(codex_h, name, d / file)
+            p.start()
+            self.addCleanup(p.stop)
+        self.reinstall("/bin/tagteam")
+
+    def reinstall(self, cmd):
+        with contextlib.redirect_stdout(io.StringIO()):
+            codex_h.install(cmd, 100, dry_run=False)
+
+    def approve(self, *events, h="sha256:a"):
+        """Codex's config once the user has approved these events' hooks (all of them by default)."""
+        codex_h.CONFIG.write_text("".join(f'[hooks.state."{k}"]\ntrusted_hash = "{h}"\n' for k in codex_h._our_keys()
+                                          if not events or k.split(":")[-3] in events))
+
+    def unrecorded_turn(self, results):
+        """Codex writes a file, but skips its Pre and Post hooks."""
+        self.run_hook("codex", "x", self.codex("UserPromptSubmit", prompt="go"))
+        pathlib.Path(self.p("mine.py")).write_text(FEATURE)
+        return self.stop_with(results)
+
+    def test_a_blocker_blocks_when_codex_skips_both_unapproved_tool_hooks(self):
+        self.install_hooks()
+        self.approve("user_prompt_submit", "stop")
+        self.assertEqual(self.unrecorded_turn({"copilot": BLOCKER("mine.py")}).get("decision"), "block")
+        self.assertTrue(self.shadow()["fallback"])
+
+    def test_a_blocker_blocks_when_the_tool_hooks_changed_since_their_approval(self):
+        self.install_hooks()
+        self.approve()
+        self.reinstall("/opt/tagteam")
+        self.assertEqual(self.unrecorded_turn({"copilot": BLOCKER("mine.py")}).get("decision"), "block")
+
+    def test_a_write_outside_approved_tool_hooks_is_not_the_sessions_own(self):
+        self.install_hooks()
+        self.approve()
+        self.assertNotIn("decision", self.unrecorded_turn({"copilot": BLOCKER("mine.py")}))
+        self.assertFalse(self.shadow()["fallback"])
+
+    def test_approving_the_hooks_does_not_vouch_for_the_held_turn_before(self):
+        self.install_hooks()
+        self.approve("user_prompt_submit", "stop")
+
+        def all_fail(jobs, cfg, cwd, run_dir, deadline, on_done=None):
+            out = {r: ({"reviewer": r, "ok": False, "duration": 1, "error": "boom"}, None) for r in jobs}
+            for r, (meta, _) in out.items():
+                on_done(r, meta)
+            return out
+        self.run_hook("codex", "x", self.codex("UserPromptSubmit", prompt="go"))
+        pathlib.Path(self.p("mine.py")).write_text(FEATURE)
+        with mock.patch.object(runner, "run_all", all_fail):                     # nobody reviewed: the next turn covers it
+            self.run_hook("codex", "x", self.codex("Stop", last_assistant_message="done"))
+        self.approve()
+        self.run_hook("codex", "x", self.codex("UserPromptSubmit", prompt="more"))
+        self.assertEqual(self.stop_with({r: BLOCKER("mine.py") for r in ("copilot", "agy")}).get("decision"), "block")
 
     def test_a_tool_the_ledger_does_not_record_leaves_no_trace(self):
         self.run_hook("codex", "x", self.codex("UserPromptSubmit", prompt="go"))
