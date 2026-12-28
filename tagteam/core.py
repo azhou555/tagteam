@@ -85,11 +85,42 @@ def turn_start(ev, cfg):
             "dismissed": [_relative(f, repo) for f in prev.get("dismissed") or []] if prev.get("repo") == repo else [],
             "sent": sorted({verdict.key(f) for f in advise}),
         })
+    _unstarted(ev).unlink(missing_ok=True)
     _ledger(ev, cfg, lambda: ledger.check_hooks(ev))
     if advise:
         return {"action": "context", "notice": notice,
                 "message": verdict.suggestions(advise, sent, _session_file(ev).stem)}
     return {"action": "allow", "message": notice} if notice else None
+
+
+def _unstarted(ev):
+    return state.path("unstarted", _session_file(ev).name)
+
+
+def start_failed(ev):
+    """turn_start raised, so this turn has no baseline of its own. The session's last review point may still cover it
+    (`missed_start` decides at Stop, once git answers): it becomes this turn's, with its own request, rounds and
+    verdict cache."""
+    if ev.prompt.lstrip().startswith(MARKER):        # our own block message, as in turn_start: not a new turn
+        return
+    sf = _session_file(ev)
+    with state.locked(sf.stem):
+        state.write_json(_unstarted(ev), {"ts": time.time()})
+        s = state.read_json(sf)
+        if s:
+            state.write_json(sf, {**s, "turn_id": ev.turn_id or uuid.uuid4().hex[:12], "digests": {}, "round": 0,
+                                  "prompt": intent(ev.prompt, s.get("prompt", "")), "hold": True,
+                                  "carried": bool(s.get("prior")), "reverted_prior": []})
+
+
+def missed_start(ev, repo):
+    """For a Stop in `repo` whose turn start failed with no earlier review point there to diff against: "new" the
+    first time, "told" after that. None when the Stop can go on."""
+    failed, s = state.read_json(_unstarted(ev)), state.read_json(_session_file(ev)) or {}
+    if not failed or not repo or (s.get("baseline") and s.get("repo") == repo):
+        return None
+    state.write_json(_unstarted(ev), {**failed, "told": True})
+    return "told" if failed.get("told") else "new"
 
 
 def _ledger(ev, cfg, fn, fallback=None):

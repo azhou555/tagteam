@@ -33,6 +33,10 @@ def hook(agent, phase):
             state.log("config error, not reviewing", agent=agent, phase=phase, error=str(e))
             print(_not_reviewed(ev, "config error"))
             return
+        missed = ev.phase == "turn-end" and agent in cfg["authors"]["review"] and core.missed_start(ev, repo)
+        if missed:
+            print(_not_reviewed(ev, "hook error at the start of the turn") if missed == "new" else "{}")
+            return
         since = time.time()
         verdict = core.HANDLERS[ev.phase](ev, cfg)
         if not core.can_notice(ev):                  # nothing shows here: a turn problem goes to the desktop
@@ -55,6 +59,8 @@ def hook(agent, phase):
         try:
             if ev is not None and ev.phase in ("pre", "touch") and agent in ledger.AUTHORS:
                 ledger.distrust(ev)                  # the call went unrecorded
+            elif ev is not None and ev.phase == "turn-start":
+                core.start_failed(ev)
         except Exception:
             pass
         try:
