@@ -663,8 +663,9 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
 - [ ] Writes after Stop absorbed into the next baseline: a pending call with `t0 < baseline_ts`, a
       `run_in_background` Bash (closes with no deltas), or a `skipped` Bash in a huge repo all leave
       `unreviewed()` false (ledger.py:212-216, core.py:57-60). Outside-repo writes likewise (F28).
-- [ ] An exception from one reviewer (Popen OSError in a fallback) escapes `run_all`, the hook prints `{}`, and a
+- [x] An exception from one reviewer (Popen OSError in a fallback) escapes `run_all`, the hook prints `{}`, and a
       peer's blocker plus the read-only check are dropped (runner.py:147)
+      Fixed: a crash is that reviewer's failure, so fallback, retry, pause and the read-only check all apply.
 - [ ] Heal canary ignores `.tagteam-off` in the trip repo (heal.py:234-250); canary runs on HEAD, so an
       uncommitted hook that caused the trip isn't tested (doctor.py:103)
 - [ ] Outside paths shown to reviewers as `~/...` aren't expanded back, so own blockers on them read as not-own
