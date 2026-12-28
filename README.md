@@ -76,7 +76,7 @@ tagteam install --no-menubar                          # leave SwiftBar and the S
 
 Two follow-ups:
 
-- **Codex asks you to approve the hooks.** Open `codex`, type `/hooks`, and trust the three tagteam hooks.
+- **Codex asks you to approve the hooks.** Open `codex`, type `/hooks`, and trust the four tagteam hooks.
   Codex will not run new or changed hooks until you do, and it asks again after any `tagteam install` that
   changes them.
 - Run `tagteam doctor` (see [Doctor](#doctor)) to confirm everything is wired.
@@ -142,8 +142,8 @@ The session's own work that lands after a Stop, such as a background subagent's,
 Stop, and writes by an `isolation: worktree` subagent are reviewed too. When tagteam can't vouch for the
 record (a Bash call in a repo too large to snapshot, or hooks older than the installed package: run
 `tagteam install`), every change counts as the session's own, as in other harnesses. Codex runs a new hook only
-after you approve it, so until you approve tagteam's PreToolUse hook in Codex, every Codex change counts as
-its own. `[ledger] attribute = false` in `~/.tagteam/config.toml` turns this off.
+after you approve it, so until you approve tagteam's PreToolUse and PostToolUse hooks in Codex, every
+Codex change counts as its own. `[ledger] attribute = false` in `~/.tagteam/config.toml` turns this off.
 
 Three rules decide the kind of every other issue, in this order: a `blocker` always blocks, in any tier (a background
 review's blocker blocks the next Stop as round 1, even if that turn changed nothing); an issue that was

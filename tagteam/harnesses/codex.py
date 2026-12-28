@@ -26,9 +26,9 @@ def _keys(event, i, group):
     return [f"{PATH}:{re.sub(r'(?<!^)(?=[A-Z])', '_', event).lower()}:{i}:{j}" for j in range(len(group.get("hooks", [])))]
 
 
-def _our_keys():
+def _our_keys(events=None):
     hooks = json.loads(PATH.read_text()).get("hooks", {})
-    return [k for event, groups in hooks.items() if isinstance(groups, list)
+    return [k for event, groups in hooks.items() if isinstance(groups, list) and (not events or event in events)
             for i, g in enumerate(groups) if base.ours(g) for k in _keys(event, i, g)]
 
 
@@ -44,23 +44,26 @@ def _hash(records, key):
 def save_trust_snapshot(before=None):
     """Codex keys approvals by hook position, so rewriting a hook leaves its old approval in place but stale.
     Remember which approvals existed at install so `hook_trust` can tell them from ones given after. Only the
-    hooks this install changed (all of them without `before`, our entries before it): an unchanged hook's old
-    approval is still valid, and Codex doesn't ask again."""
+    hooks this install changed (all of them without `before`, our entries before it), plus those an earlier install
+    changed that still wait: any other hook's old approval is still valid, and Codex doesn't ask again."""
     try:
         records = _records() if CONFIG.exists() else {}      # no Codex config yet: nothing was approved before
         changed = [k for e, i, g in _our_entries() or [] if (e, i, g) not in (before or []) for k in _keys(e, i, g)]
-        snap = {k: h for k in changed if (h := _hash(records, k))}
+        old = state.read_json(snapshot_path()) or {}
+        waiting = [k for k in _our_keys() if k in old and old[k] == _hash(records, k)]
+        snap = {k: h for k in changed + waiting if (h := _hash(records, k))}
         snapshot_path().parent.mkdir(parents=True, exist_ok=True)
         snapshot_path().write_text(json.dumps(snap, indent=2) + "\n")
     except (OSError, ValueError):
         pass
 
 
-def hook_trust():
-    """"unapproved" (a hook has no approval), "stale" (approval predates the last install, so Codex skips the
-    hook), "trusted", or None when we can't tell. Codex's own hash is never recomputed."""
+def hook_trust(events=None):
+    """Whether Codex runs tagteam's hooks (only those for `events`, when given): "unapproved" (a hook has no
+    approval), "stale" (approval predates the install that changed the hook, so Codex skips it), "trusted", or None
+    when we can't tell. Codex's own hash is never recomputed."""
     try:
-        keys, records = _our_keys(), _records()
+        keys, records = _our_keys(events), _records()
     except (OSError, ValueError):
         return None
     if not keys:

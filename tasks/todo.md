@@ -656,10 +656,12 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
       no-plan, skip, and all-failed returns (core.py:647 background, 539-548 foreground). Never retried.
       All-failed is fixed (its slots are owed and held). No-plan and skip still advance on purpose: no retry can
       fill a routing gap, and holding it would re-review the change at every Stop.
-- [ ] Codex blocking silently off when its tool hooks are unapproved: no Post, no `distrust`, `trusted` stays
+- [x] Codex blocking silently off when its tool hooks are unapproved: no Post, no `distrust`, `trusted` stays
       true, every file `unattributed`, every blocker demoted (ledger.py:236). Worse with the next item.
-- [ ] Codex trust snapshot keeps only the hooks the latest install changed, so stale approvals are forgotten
+      Fixed: Stop reads the tool hooks' approval state and distrusts the window when Codex skips them.
+- [x] Codex trust snapshot keeps only the hooks the latest install changed, so stale approvals are forgotten
       and `doctor`/install undercount waiting hooks (harnesses/codex.py:51-54)
+      Fixed: an install also keeps the approvals an earlier one made stale that still wait.
 - [ ] Writes after Stop absorbed into the next baseline: a pending call with `t0 < baseline_ts`, a
       `run_in_background` Bash (closes with no deltas), or a `skipped` Bash in a huge repo all leave
       `unreviewed()` false (ledger.py:212-216, core.py:57-60). Outside-repo writes likewise (F28).
