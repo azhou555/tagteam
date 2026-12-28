@@ -444,6 +444,19 @@ class Guards(HookRig, unittest.TestCase):
                 self.repo = here
                 self.failed_start()
                 self.assertIn("not reviewed: hook error at the start", self.stop().get("systemMessage", ""))
+                pathlib.Path(before, "other.py").write_text("b = 1\n" * 20)
+                self.assertEqual((self.stop(self.blocker()), self.calls), ({}, []))    # said once; `before` isn't reviewed
+
+    def test_git_recovering_before_stop_asks_reviewers_again_about_a_diff_blocked_last_turn(self):
+        self.start()
+        self.assertEqual(self.stop(self.blocker()).get("decision"), "block")
+        pathlib.Path(self.repo, "feature.py").unlink()
+        self.stop(change=False)                                      # reverted: the issue is closed
+        used = len(self.calls)
+        self.failed_start("the same change is right for this request")
+        self.n = 0                                                   # the same diff again
+        self.assertNotIn("decision", self.stop())
+        self.assertEqual(len(self.calls), used + 1)
 
     def test_a_folder_outside_any_repo_is_not_an_error(self):
         self.repo = tempfile.mkdtemp()

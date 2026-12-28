@@ -99,7 +99,8 @@ def _unstarted(ev):
 
 def start_failed(ev):
     """turn_start raised, so this turn has no baseline of its own. The session's last review point may still cover it
-    (`missed_start` decides at Stop, once git answers): carry the new request, and let its rounds start over."""
+    (`missed_start` decides at Stop, once git answers): it becomes this turn's, with its own request, rounds and
+    verdict cache."""
     if ev.prompt.lstrip().startswith(MARKER):        # our own block message, as in turn_start: not a new turn
         return
     sf = _session_file(ev)
@@ -107,18 +108,19 @@ def start_failed(ev):
         state.write_json(_unstarted(ev), {"ts": time.time()})
         s = state.read_json(sf)
         if s:
-            state.write_json(sf, {**s, "prompt": intent(ev.prompt, s.get("prompt", "")), "round": 0, "hold": True,
-                                  "carried": bool(s.get("prior"))})
+            state.write_json(sf, {**s, "turn_id": ev.turn_id or uuid.uuid4().hex[:12], "digests": {}, "round": 0,
+                                  "prompt": intent(ev.prompt, s.get("prompt", "")), "hold": True,
+                                  "carried": bool(s.get("prior")), "reverted_prior": []})
 
 
 def missed_start(ev, repo):
-    """True, once, for a Stop in `repo` whose turn start failed with no earlier review point there to diff against."""
-    try:
-        _unstarted(ev).unlink()
-    except FileNotFoundError:
-        return False
-    s = state.read_json(_session_file(ev)) or {}
-    return bool(repo) and not (s.get("baseline") and s.get("repo") == repo)
+    """For a Stop in `repo` whose turn start failed with no earlier review point there to diff against: "new" the
+    first time, "told" after that. None when the Stop can go on."""
+    failed, s = state.read_json(_unstarted(ev)), state.read_json(_session_file(ev)) or {}
+    if not failed or not repo or (s.get("baseline") and s.get("repo") == repo):
+        return None
+    state.write_json(_unstarted(ev), {**failed, "told": True})
+    return "told" if failed.get("told") else "new"
 
 
 def _ledger(ev, cfg, fn, fallback=None):

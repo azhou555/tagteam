@@ -33,8 +33,9 @@ def hook(agent, phase):
             state.log("config error, not reviewing", agent=agent, phase=phase, error=str(e))
             print(_not_reviewed(ev, "config error"))
             return
-        if ev.phase == "turn-end" and core.missed_start(ev, repo) and agent in cfg["authors"]["review"]:
-            print(_not_reviewed(ev, "hook error at the start of the turn"))
+        missed = ev.phase == "turn-end" and agent in cfg["authors"]["review"] and core.missed_start(ev, repo)
+        if missed:
+            print(_not_reviewed(ev, "hook error at the start of the turn") if missed == "new" else "{}")
             return
         since = time.time()
         verdict = core.HANDLERS[ev.phase](ev, cfg)
