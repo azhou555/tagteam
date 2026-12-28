@@ -87,17 +87,19 @@ def note_result(reviewer, ok, cfg):
     try:
         with state.locked("failures"):
             p = state.path("failures.json")
-            counts = state.read_json(p, {})
-            tripped = not ok and counts.get(reviewer, 0) + 1 >= BREAKER_FAILURES
-            n = 0 if ok or tripped else counts.get(reviewer, 0) + 1
-            if n != counts.get(reviewer, 0):
+            counts = state.read_dict(p) or {}
+            had = counts.get(reviewer, 0)
+            before = had if isinstance(had, int) else 0      # malformed: start over
+            tripped = not ok and before + 1 >= BREAKER_FAILURES
+            n = 0 if ok or tripped else before + 1
+            if n != had:
                 counts[reviewer] = n
                 state.write_json(p, counts)
         if tripped:
             state.log("reviewer failed twice in a row; paused", reviewer=reviewer,
                       minutes=cfg["limits"]["cooldown_min"])
             quota.cooldown(reviewer, cfg["limits"]["cooldown_min"])
-    except Exception as e:                           # a malformed count too: the review matters more
+    except Exception as e:                           # the review matters more than its count
         state.log("failure count not updated", reviewer=reviewer, error=repr(e))
 
 

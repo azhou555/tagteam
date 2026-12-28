@@ -131,8 +131,9 @@ def distrust(ev):
 
 def check_hooks(ev):
     """Distrust the window when the agent skips the hooks that record calls until the user approves them: no call on
-    record then says nothing about who wrote. Asked as a turn starts and at each Stop, whose stamp also covers the
-    next round, so an approval given in between can't vouch for the writes before it."""
+    record then says nothing about who wrote. Asked as a turn starts, as a Stop begins, and again in `owners`: that
+    stamp is later than the Stop's snapshot, so it also covers the next round, and an approval given in between can't
+    vouch for the writes before it."""
     trust = harnesses.get(ev.agent).hook_trust
     if trust and trust(("PreToolUse", "PostToolUse")) in ("unapproved", "stale"):
         distrust(ev)

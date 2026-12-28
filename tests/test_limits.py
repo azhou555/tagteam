@@ -116,6 +116,16 @@ class Breaker(unittest.TestCase):
                     self.assertFalse(quota.cooling("agy"))
         self.assertTrue(quota.cooling("agy"))
 
+    def test_a_malformed_failure_count_starts_over(self):
+        for bad in ('{"agy": "1"}', '["agy"]'):
+            with self.subTest(bad):
+                state.path("cooldowns.json").unlink(missing_ok=True)
+                state.path("failures.json").write_text(bad)
+                limits.note_result("agy", False, CFG)
+                self.assertFalse(quota.cooling("agy"))
+                limits.note_result("agy", False, CFG)
+                self.assertTrue(quota.cooling("agy"))
+
     def test_breaker_state_error_does_not_break_the_run(self):
         h = mock.Mock(reviewer=mock.Mock(**{"argv.return_value": (["x"], None, None), "parse.return_value": None,
                                             "usage.return_value": {}}))

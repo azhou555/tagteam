@@ -586,6 +586,23 @@ class Codex(Session, unittest.TestCase):
         self.assertEqual(out.get("decision"), "block")
         self.assertIn("fix.py", out["reason"].split("Not blocking")[0])
 
+    def test_a_stop_that_delivers_a_queued_blocker_still_notices_skipped_hooks(self):
+        self.unrig()
+        self.rig(use_toml(["copilot", "agy"]), attribute=True, small_blocks=False)   # small changes: background review
+        self.install_hooks()
+        self.approve()
+        self.run_hook("codex", "x", self.codex("UserPromptSubmit", prompt="go"))
+        self.patch("mine.py", FEATURE)
+        self.assertNotIn("decision", self.stop_with({"copilot": BLOCKER("mine.py")}))
+        self.run_hook("codex", "x", self.codex("UserPromptSubmit", prompt="more"))
+        self.approve("user_prompt_submit", "stop")
+        self.assertEqual(self.stop_with({}).get("decision"), "block")            # the queued blocker
+        pathlib.Path(self.p("fix.py")).write_text(FEATURE)                       # Codex's fix, unrecorded
+        self.approve()
+        out = self.stop_with({r: BLOCKER("fix.py") for r in ("copilot", "agy")})
+        self.assertEqual(out.get("decision"), "block")
+        self.assertIn("fix.py", out["reason"].split("Not blocking")[0])
+
     def test_a_write_outside_approved_tool_hooks_is_not_the_sessions_own(self):
         self.install_hooks()
         self.approve()

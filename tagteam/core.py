@@ -597,6 +597,7 @@ def _carry(open_issues, owed=None):
 
 
 def turn_end(ev, cfg):
+    _ledger(ev, cfg, lambda: ledger.check_hooks(ev))     # also for a Stop that returns before it labels any change
     return _session_guard(ev, cfg["review"]["deadline_s"], _turn_end, ev, cfg, busy=lambda: _still_running(ev, cfg))
 
 
