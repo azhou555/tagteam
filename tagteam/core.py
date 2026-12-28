@@ -92,6 +92,31 @@ def turn_start(ev, cfg):
     return {"action": "allow", "message": notice} if notice else None
 
 
+def _unstarted(ev):
+    return state.path("unstarted", _session_file(ev).name)
+
+
+def start_failed(ev):
+    """turn_start raised, so this turn has no baseline. A known session's last review point still covers it: its
+    rounds start over. A new session has nothing to diff against, which its Stop must say (`missed_start`)."""
+    sf = _session_file(ev)
+    with state.locked(sf.stem):
+        s = state.read_json(sf)
+        if s:
+            state.write_json(sf, {**s, "round": 0, "hold": True, "carried": bool(s.get("prior"))})
+        else:
+            state.write_json(_unstarted(ev), {"ts": time.time()})
+
+
+def missed_start(ev):
+    """True, once, for a Stop whose turn never got a baseline."""
+    try:
+        _unstarted(ev).unlink()
+    except FileNotFoundError:
+        return False
+    return not state.read_json(_session_file(ev))
+
+
 def _ledger(ev, cfg, fn, fallback=None):
     """fn() when the ledger is on for this author. A ledger failure never fails a hook: it is logged and the caller
     gets `fallback`, which means acting as if there were no ledger."""

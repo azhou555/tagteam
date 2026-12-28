@@ -56,6 +56,8 @@ class RepoRoot(unittest.TestCase):
         git(repo, "init", "-q")
         with failing_git(), self.assertRaisesRegex(RuntimeError, "Xcode license"):
             changes.repo_root(repo)
+        with mock.patch.dict(os.environ, GIT_DIR=f"{repo}/gone"), self.assertRaisesRegex(RuntimeError, "not a git repo"):
+            changes.repo_root(repo)
         with open(f"{repo}/.git/config", "a") as f:
             f.write("[bad")
         with self.assertRaisesRegex(RuntimeError, "bad config"):

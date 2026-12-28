@@ -412,6 +412,29 @@ class Guards(HookRig, unittest.TestCase):
         self.assertEqual(out["systemMessage"], "[tagteam] ■ not reviewed: hook error, see tagteam.log")
         self.assertIn("Xcode license", json.dumps(state.read_jsonl(state.path("tagteam.log"))))
 
+    def failed_start(self):
+        with failing_git():
+            self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="go"))
+
+    def test_git_recovering_before_stop_in_a_new_session_says_not_reviewed_once(self):
+        self.failed_start()
+        self.assertEqual(self.stop()["systemMessage"],
+                         "[tagteam] ■ not reviewed: hook error at the start of the turn, see tagteam.log")
+        self.assertEqual(self.stop(), {})
+        self.start()
+        self.stop()
+        self.assertEqual(len(self.calls), 1)                         # the next turn is reviewed as usual
+
+    def test_git_recovering_before_stop_in_a_known_session_reviews_the_turn(self):
+        bad = {"copilot": {"verdict": "request_changes", "summary": "", "findings": [finding("blocker")]}}
+        self.start()
+        for _ in range(CFG["limits"]["max_rounds_per_turn"] + 1):    # this turn's rounds are used up
+            self.stop(bad)
+        used = len(self.calls)
+        self.failed_start()
+        self.assertEqual(self.stop(bad).get("decision"), "block")
+        self.assertEqual(len(self.calls), used + 1)
+
     def test_a_folder_outside_any_repo_is_not_an_error(self):
         self.repo = tempfile.mkdtemp()
         self.start()
