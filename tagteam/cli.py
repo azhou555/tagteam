@@ -31,11 +31,7 @@ def hook(agent, phase):
             cfg = config.load(repo)
         except config.ConfigError as e:
             state.log("config error, not reviewing", agent=agent, phase=phase, error=str(e))
-            text = f"{health.GLYPH['broken']} not reviewed: config error, see tagteam.log"
-            if ev.phase in ("turn-end", "plan-gate") and not core.can_notice(ev):
-                desktop.alert(agent, ev.session_id, text)
-            notice = {"action": "allow", "message": f"{adapters.MARKER} {text}"}
-            print(adapters.encode(agent, ev.phase, notice if ev.phase in ("turn-end", "plan-gate") else None))
+            print(_not_reviewed(ev, "config error"))
             return
         since = time.time()
         verdict = core.HANDLERS[ev.phase](ev, cfg)
@@ -55,9 +51,27 @@ def hook(agent, phase):
             live.note_error()
         except Exception:
             pass
-        desktop.alert(agent, ev.session_id if ev else "", f"{health.GLYPH['broken']} {agent} hook failed, so this "
-                      "turn may not be reviewed → see tagteam.log")     # no agent shows a hook's crash
-        print("{}")
+        out = "{}"
+        try:
+            if ev is not None and ev.phase in ("turn-end", "plan-gate"):
+                out = _not_reviewed(ev, "hook error")
+            else:                                    # these phases show no message, so a crash goes to the desktop
+                desktop.alert(agent, ev.session_id if ev else "", f"{health.GLYPH['broken']} {agent} hook failed, so "
+                              "this turn may not be reviewed → see tagteam.log")
+        except Exception:
+            pass
+        print(out)
+
+
+def _not_reviewed(ev, why):
+    """The allow verdict for a turn tagteam could not review, saying so in the agent, or on the desktop where the
+    agent can't show it. Phases that show no message get an empty verdict."""
+    if ev.phase not in ("turn-end", "plan-gate"):
+        return adapters.encode(ev.agent, ev.phase, None)
+    text = f"{health.GLYPH['broken']} not reviewed: {why}, see tagteam.log"
+    if not core.can_notice(ev):
+        desktop.alert(ev.agent, ev.session_id, text)
+    return adapters.encode(ev.agent, ev.phase, {"action": "allow", "message": f"{adapters.MARKER} {text}"})
 
 
 def _notice():

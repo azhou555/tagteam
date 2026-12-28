@@ -91,7 +91,14 @@ class NoticeLess(HookRig, unittest.TestCase):
 
     def test_a_hook_that_fails_before_any_run_is_raised(self):
         with mock.patch.dict(core.HANDLERS, {"turn-end": mock.Mock(side_effect=RuntimeError("boom"))}):
-            self.assertEqual(self.turn(agent="claude"), {})
+            self.assertEqual(self.turn(agent="claude"),
+                             {"systemMessage": "[tagteam] ■ not reviewed: hook error, see tagteam.log"})
+            self.assertEqual(DESKTOP, [])            # said in the agent, so not again on the desktop
+            self.run_hook("copilot", "turn-end", {"sessionId": "c8", "cwd": self.repo})
+        self.assertEqual(DESKTOP, ["■ not reviewed: hook error, see tagteam.log"])
+        DESKTOP.clear()
+        with mock.patch.dict(core.HANDLERS, {"turn-start": mock.Mock(side_effect=RuntimeError("boom"))}):
+            self.assertEqual(self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="x")), {})
         self.assertEqual(DESKTOP, ["■ claude hook failed, so this turn may not be reviewed → see tagteam.log"])
         DESKTOP.clear()
         write_user_config("[[[")
