@@ -759,22 +759,23 @@ class Live(unittest.TestCase):
 
     def test_swiftbar_problems_come_first_and_click_to_their_fix(self):
         self.assertTrue(live.render_swiftbar().startswith(':person.2.fill: | tooltip="tagteam: all is well"'))
-        self.assertNotIn("Problems", live.render_swiftbar())             # all-ok health is hidden
+        self.assertEqual(live.render_swiftbar().splitlines()[2], "Recent reviews")   # all-ok health is hidden
         write_user_config(use_toml(["copilot", "agy", "codex"]))
         health.save(self.NEED)
         quota.cooldown("codex", 15)
         live.note_error()
         out = live.render_swiftbar().splitlines()
         self.assertTrue(out[0].startswith(":person.2.fill: ▲ | "), out[0])
-        i = out.index("Problems | size=11 color=gray")
+        i = out.index("---")
         amber = live.TAGTEAM["degraded"]["hex"]
-        self.assertEqual(out[i + 1], f"▲ copilot: not logged in → copilot login | color={amber}")
-        self.assertEqual(out[i + 2], f"▲ agy: demoted: most recent calls failed | color={amber}")
-        self.assertRegex(out[i + 3], r"^▲ codex: paused 15 more min after failures → tagteam doctor --clear \| "
-                                     r"color=\S+ bash=\S+ (param\d=\S+ )*param\d=\"doctor\" param\d=\"--clear\" terminal=true$")
+        for row, line in ((out[i + 1], "▲ copilot: not logged in → copilot login"),
+                          (out[i + 2], "▲ agy: demoted: most recent calls failed")):
+            self.assertEqual(row, f'{line} | color={amber} tooltip="{line}"')
+        self.assertRegex(out[i + 3], r"^▲ codex: paused 15 more min after failures → tagteam d.*… \| "
+                                     r'color=\S+ tooltip="[^"]*tagteam doctor --clear" 'r"bash=\S+ (param\d=\S+ )*param\d=\"doctor\" param\d=\"--clear\" terminal=true$")
         self.assertIn("▲ hooks: 1 hook error in 24h → see tagteam.log", out[i + 4])
         self.assertIn('bash=/usr/bin/open param1=-t', out[i + 4])
-        self.assertLess(i, out.index("Recent reviews (click to open the run) | size=11 color=gray"))
+        self.assertLess(i, out.index("Recent reviews"))
 
     def test_watch_lists_problems_first(self):
         self.assertNotIn("Problems", live.render_watch())
@@ -831,8 +832,9 @@ class Live(unittest.TestCase):
         self.assertEqual(list(live._active_dir().glob("*")), [])
         self.assertEqual(live.segment("claude", "s"), "tagteam ■ not reviewed")
         self.assertIn("■ Review interrupted", live.render_watch())
-        self.assertIn(f"Review interrupted: stopped before reviewers finished · 2 earlier issues not re-checked · blocking "
-                      f"| color={live.KINDS['interrupted']['hex']}", live.render_swiftbar())
+        row = next(ln for ln in live.render_swiftbar().splitlines() if "  review interrupted | " in ln)
+        self.assertIn('stopped before reviewers finished · 2 earlier issues not re-checked · blocking"', row)
+        self.assertIn(f"sfcolor1={live.KINDS['interrupted']['hex']}", row)
 
     def test_killed_review_lands_before_a_later_run(self):
         code = ("import os, signal, sys; sys.path.insert(0, sys.argv[1]); from tagteam import live; "
@@ -891,22 +893,24 @@ class Live(unittest.TestCase):
 
     def test_swiftbar_states(self):
         self.assertTrue(live.render_swiftbar().startswith(
-            ':person.2.fill: | tooltip="tagteam: all is well" sfcolor1=' + live.BRAND["hex"]))
+            ':person.2.fill: | tooltip="tagteam: all is well" size=12 sfsize=11 sfcolor1=' + live.BRAND["hex"]))
         live.record_run(self.done_run(action="block", blocking=1))
         self.open("block")
         out = live.render_swiftbar()
         rose = live.KINDS["blocked"]["hex"]
         self.assertTrue(out.startswith(":person.2.fill: ✗ 1 | "), out)
-        self.assertIn(f"Changes requested: 1 issue to fix (round 1/2) · blocking | color={rose} bash=/usr/bin/open", out)
+        self.assertIn('  1 to fix | tooltip="✗ Changes requested: 1 issue to fix (round 1/2) · blocking" bash=/usr/bin/open', out)
+        self.assertIn(f"sfcolor1={rose}", next(ln for ln in out.splitlines() if "  1 to fix | " in ln))
         live.record_run(self.done_run(session_id="other", reviewers=["agy"], failed=["agy"]))
         live.record_run(self.done_run())                     # a later healthy run elsewhere hides nothing
         out = live.render_swiftbar().splitlines()
-        self.assertTrue(out[0].startswith(":person.2.fill: ■ · ✗ 1 | "), out[0])
-        self.assertIn(f"■ not reviewed: agy failed  (claude other) | color={live.TAGTEAM['broken']['hex']} "
-                      "bash=/usr/bin/open", "\n".join(out))
+        self.assertTrue(out[0].startswith(":person.2.fill: ■ ✗ 1 | "), out[0])
+        self.assertIn(f"■ not reviewed: agy failed | color={live.TAGTEAM['broken']['hex']} "
+                      'tooltip="■ not reviewed: agy failed (claude other)" badge="claude other" bash=/usr/bin/open',
+                      "\n".join(out))
         with live.tracking(self.rec()):
             head = live.render_swiftbar().splitlines()[0]
-        self.assertTrue(head.startswith(":person.2.fill: ■ · ⟳ 0s | "), head)
+        self.assertTrue(head.startswith(":person.2.fill: ■ ⟳ | "), head)
 
     def test_backfill_of_older_days_reads_as_zero_today(self):
         with mock.patch.object(state, "STATE", pathlib.Path(tempfile.mkdtemp())):

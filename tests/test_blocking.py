@@ -434,12 +434,14 @@ class Surfaces(unittest.TestCase):
         with self.running(mode="advise", background=True):
             self.assertEqual(live.segment("claude", "s"), "tagteam ⟳")
             self.assertIn("  ⟳ Reviewing in background  claude  copilot … 0s", live.render_watch())
-            self.assertIn("⟳ Reviewing in background · :circle.fill: claude → :circle.fill: copilot | color=",
-                          live.render_swiftbar())
+            out = live.render_swiftbar().splitlines()
+            i = next(i for i, ln in enumerate(out) if ":circle.fill: claude → :circle.fill: copilot | " in ln)
+            self.assertIn('badge="0s"', out[i])
+            self.assertTrue(out[i + 1].startswith("--⟳ Reviewing in background | "), out[i + 1])
+            self.assertTrue(out[i + 2].startswith("--copilot … 0s | "), out[i + 2])
         with self.running():
             self.assertEqual(live.segment("claude", "s"), "tagteam ⟳")
-            self.assertIn("⟳ Reviewing changes, round 1/2 · :circle.fill: claude → :circle.fill: copilot | color=",
-                          live.render_swiftbar())
+            self.assertIn("\n--⟳ Reviewing changes, round 1/2 | ", live.render_swiftbar())
 
     def test_findings(self):
         self.assertEqual(live.summary(self.run_rec()), "● Suggestions: 2 issues, not blocking")
@@ -452,7 +454,10 @@ class Surfaces(unittest.TestCase):
         state.write_json(state.path("sessions", "claude-s.json"), {"prior": [{"gate": "advise"}, {"gate": "advise"}]})
         self.assertIn("tagteam\x1b[0m \x1b[38;5;153m● 2\x1b[0m", live.segment("claude", "s", color=True))
         self.assertIn("● Suggestions: 2 issues, not blocking  (not blocking, 3s)", live.render_watch())
-        self.assertIn("● Suggestions: 2 issues, not blocking · not blocking | color=#3B7DC4,#B3D4FF", live.render_swiftbar())
+        row = next(ln for ln in live.render_swiftbar().splitlines() if "→" in ln)
+        self.assertIn("copilot  2 suggestions | ", row)
+        self.assertIn('tooltip="● Suggestions: 2 issues, not blocking · not blocking"', row)
+        self.assertIn("sfcolor1=#3B7DC4,#B3D4FF", row)
         self.assertTrue(live.render_swiftbar().startswith(":person.2.fill: ● 2 | "))
 
     def test_each_agent_has_its_color(self):
@@ -463,8 +468,8 @@ class Surfaces(unittest.TestCase):
         for name in ("claude", "codex", "copilot"):
             self.assertIn(f"\x1b[38;5;{live.AGENTS[name]['ansi']}m{name}", recent)
         row = next(ln for ln in live.render_swiftbar().splitlines() if "→" in ln)
-        self.assertIn(":circle.fill: claude → :circle.fill: codex, :circle.fill: copilot: ", row)
-        dots = enumerate(["claude", "codex", "copilot"], 1)
+        self.assertIn(":circle.fill: claude → :circle.fill: codex, :circle.fill: copilot  ", row)
+        dots = enumerate(["claude", "codex", "copilot"], 2)          # 1 is the outcome icon
         self.assertIn(" ".join(f"sfcolor{i}={live.AGENTS[n]['hex']}" for i, n in dots), row)
 
     def test_menu_bar_groups_open_issues(self):
@@ -472,14 +477,41 @@ class Surfaces(unittest.TestCase):
             {**finding("minor", file="b.py", claim="name is unclear"), "gate": "advise"},
             {**finding("blocker", file="a.py", claim="drops the last row"), "gate": "block"}]})
         out = live.render_swiftbar().splitlines()
-        i = out.index("Open issues · Blocking | size=11 color=gray")
-        self.assertEqual(out[i:i + 7], [
-            "Open issues · Blocking | size=11 color=gray",
-            "[blocker] a.py:10: drops the last row  (claude s) | color=#C8554F,#FFB3B3",
-            "--Where: a.py:10 | font=Menlo size=12", "--Claim: drops the last row | font=Menlo size=12",
-            "--Evidence: e | font=Menlo size=12", "--Fix: f | font=Menlo size=12",
-            "Open issues · Not blocking | size=11 color=gray"])
-        self.assertEqual(out[i + 7], "[minor] b.py:10: name is unclear  (claude s) | color=#3B7DC4,#B3D4FF")
+        text, gray = f"size=12 color={live.TEXT}", "size=11 color=gray"
+        i = next(i for i, ln in enumerate(out) if ": 1 to fix | " in ln)
+        self.assertIn(live.CODE["blocked"]["hex"], out[i])
+        self.assertEqual(out[i + 1:i + 9], [
+            'drops the last row | badge="a.py:10"', f"--a.py:10 | {text}", f"--blocker · claude s | {gray}",
+            f"--drops the last row | {text}", f"--Evidence | {gray}", f"--e | {text}", f"--Fix | {gray}", f"--f | {text}"])
+        self.assertIn(": 1 suggestion | ", out[i + 10])
+        self.assertIn(live.CODE["suggestions"]["hex"], out[i + 10])
+        self.assertEqual(out[i + 11], 'name is unclear | badge="b.py:10"')
+
+    def test_menu_bar_rows_stay_short_and_keep_the_full_text(self):
+        claim = 'a "quoted" claim | with\na newline ' + "and more words " * 20
+        state.write_json(state.path("sessions", "claude-s.json"), {"prior": [
+            {**finding(file="deep/folder/" + "long_name" * 5 + ".py", claim=claim), "gate": "block"}]})
+        live.record_run(self.run_rec(reviewers=[], reason='broken "config" ' + "very long reason " * 20))
+        out = live.render_swiftbar().splitlines()
+        body = out[2:]
+        for ln in body:
+            self.assertLessEqual(len(ln.split(" | ")[0]), 80, ln)
+        row = next(i for i, ln in enumerate(out) if ln.startswith("a 'quoted'") or ln.startswith('a "quoted"'))
+        self.assertRegex(out[row], r'^a "quoted" claim ¦ with a newline .*… \| badge="….*py:10"$')
+        shown = " ".join(ln[2:].split(" | ")[0] for ln in out[row + 3:] if ln.startswith("--"))
+        self.assertIn(" ".join(claim.replace("|", "¦").split()), shown)
+        problem = next(ln for ln in body if ln.startswith("■"))
+        self.assertIn("very long reason " * 20 + "(claude s)", problem)                 # whole in the tooltip
+        self.assertIn("tooltip=\"■ not reviewed: broken 'config' ", problem)
+
+    def test_menu_bar_text_cannot_pass_for_a_submenu_marker(self):
+        state.write_json(state.path("sessions", "claude-s.json"), {"prior": [
+            {**finding(claim="--force is ignored"), "evidence": "---", "suggested_fix": "-- keep it", "gate": "block"}]})
+        out = live.render_swiftbar().splitlines()
+        i = next(i for i, ln in enumerate(out) if ": 1 to fix | " in ln)
+        self.assertRegex(out[i + 1], "^[^-]--force is ignored")         # SwiftBar nests a row per leading "--"
+        for text in ("--force is ignored", "---", "-- keep it"):
+            self.assertTrue(any(re.match(f"--[^-]{text} \\| size=12", ln) for ln in out), text)
 
     def test_menu_bar_lists_every_issue_and_minor_note(self):
         state.write_json(state.path("sessions", "claude-s.json"), {"prior": [
@@ -488,14 +520,14 @@ class Surfaces(unittest.TestCase):
         note = {**finding("nit", file="c.py", claim="a typo in the docstring"), "reviewers": ["agy"]}
         state.write_json(state.path("runs", "r9", "verdict.json"), {"action": "allow", "advisory": [note]})
         out = live.render_swiftbar().splitlines()
-        rows = [l for l in out if l.startswith("[major] a.py:")]
-        more = [l for l in out if l.startswith("--[major] a.py:")]
-        self.assertEqual((len(rows), len(more)), (8, 2))                # past 8, a submenu
-        self.assertIn("2 more…", out)
-        self.assertIn("----Fix: f | font=Menlo size=12", out)
-        i = out.index("Minor notes | size=11 color=gray")
-        self.assertTrue(out[i + 1].startswith("[nit] c.py:10: a typo in the docstring  (claude s) | "))
-        self.assertIn("--Reviewers: agy | font=Menlo size=12", out[i + 1:i + 7])
+        rows = [l for l in out if l.startswith("issue ")]
+        more = [l for l in out if l.startswith("--issue ") and "badge=" in l]
+        self.assertEqual((len(rows), len(more)), (5, 5))                # past 5, a submenu
+        self.assertIn("5 more…", out)
+        self.assertIn(f"----f | size=12 color={live.TEXT}", out)
+        i = out.index("1 minor note")
+        self.assertEqual(out[i + 1], '--a typo in the docstring | badge="c.py:10"')
+        self.assertIn("----nit · agy · claude s | size=11 color=gray", out[i + 2:i + 5])
 
     def test_status_command(self):
         live.record_run(self.run_rec())

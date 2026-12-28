@@ -79,7 +79,7 @@ class Install(unittest.TestCase):
             out = subprocess.run([str(plugin)], capture_output=True, text=True,
                                  env={**os.environ, "HOME": str(pathlib.Path(tempfile.mkdtemp()))}).stdout
             self.assertRegex(out.splitlines()[0], r"^:person\.2\.fill:( |$)")
-            self.assertIn("Open live view (tagteam watch)", out)
+            self.assertIn("Open live view", out)
             install.uninstall()
             self.assertFalse(plugin.exists())
             plugin.write_text("#!/bin/sh\necho mine\n")              # a user's plugin with the same name
