@@ -227,6 +227,46 @@ class EndToEnd(HookRig, unittest.TestCase):
         last = state.read_jsonl(state.path("runs.jsonl"))[-1]
         self.assertEqual((last["reason"], last["reviewers"]), (core.SLOW_SETUP, []))
 
+    def stop_with_reviewers(self, **clis):
+        """A Stop reviewed by these reviewers at once, each a (command line, parse) pair run for real."""
+        write_user_config(use_toml(list(clis)) + "[review.per_change]\nsmall = 2\n")
+        self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="add feature"))
+        real = harnesses.get
+
+        def get(name):
+            argv, parse = clis.get(name, (None, None))
+            rev = Reviewer(argv=lambda *a: (argv, None, None), parse=lambda out, f: parse(), usage=no_usage)
+            return dataclasses.replace(real(name), reviewer=rev) if argv else real(name)
+        pathlib.Path(self.repo, "feature.py").write_text("a = 1\n" * 20)
+        with mock.patch.object(harnesses, "get", get):
+            return self.run_hook("claude", "x", self.claude("Stop", stop_hook_active=False))
+
+    def test_a_reviewer_that_cannot_start_does_not_drop_a_peers_blocker(self):
+        out = self.stop_with_reviewers(copilot=(["true"], lambda: BLOCK),
+                                       agy=(["/nonexistent/agy"], lambda: APPROVE))
+        self.assertEqual(out.get("decision"), "block")
+        self.assertIn("off by one", out["reason"])
+        last = state.read_jsonl(state.path("runs.jsonl"))[-1]
+        self.assertEqual(last["failed"], ["agy"])
+        [slot] = [a for a in last["assignments"] if a["reviewer"] == "agy"]
+        self.assertEqual(slot["outcome"], "error")
+        self.assertIn("/nonexistent/agy", slot["reason"])
+
+    def test_a_reviewer_that_wrote_and_then_crashed_is_still_disabled(self):
+        def crash():
+            raise ValueError("unparseable")
+        out = self.stop_with_reviewers(copilot=(["true"], lambda: BLOCK),
+                                       agy=(["sh", "-c", "echo x > pwned.txt"], crash))
+        self.assertEqual(out.get("decision"), "block")
+        self.assertEqual(list(limits.disabled()), ["agy"])
+
+    def test_a_review_where_every_reviewer_crashed_is_not_reviewed(self):
+        out = self.stop_with_reviewers(copilot=(["/nonexistent/copilot"], lambda: APPROVE),
+                                       agy=(["/nonexistent/agy"], lambda: APPROVE))
+        self.assertNotIn("decision", out)
+        self.assertIn("■ not reviewed: ", out["systemMessage"])
+        self.assertNotIn("hook error", out["systemMessage"])
+
     def test_reviewer_writes_land_in_sandbox_only_and_disable_that_reviewer(self):
         self.stop("echo x > pwned.txt")
         self.assertFalse(os.path.exists(os.path.join(self.repo, "pwned.txt")))

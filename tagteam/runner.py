@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 import tomllib
+import traceback
 
 from . import harnesses, limits, quota, resources, state
 
@@ -136,6 +137,19 @@ def run_one(agent, cfg, prompt, cwd, deadline, run_dir):
     return rec, result
 
 
+def _run_or_fail(agent, cfg, prompt, cwd, deadline, run_dir):
+    """run_one, with a crash (a CLI that won't start, output its parser chokes on) as that reviewer's failure: its
+    peers' findings and the caller's read-only check must survive it."""
+    t0 = time.time()
+    try:
+        return run_one(agent, cfg, prompt, cwd, deadline, run_dir)
+    except Exception as e:
+        state.log("reviewer crashed", reviewer=agent, error=repr(e), tb=traceback.format_exc()[-2000:])
+        limits.note_result(agent, False, cfg)
+        return {"reviewer": agent, "ok": False, "timed_out": False, "duration": round(time.time() - t0, 1),
+                "error": f"{type(e).__name__}: {e}"[-500:]}, None
+
+
 def run_all(jobs, cfg, cwd, run_dir, deadline, on_done=None):
     """jobs: {reviewer: prompt}; cwd is {reviewer: path}. Runs in parallel; returns {reviewer: (meta, result)}.
 
@@ -145,7 +159,7 @@ def run_all(jobs, cfg, cwd, run_dir, deadline, on_done=None):
     """
     out = {}
     with cf.ThreadPoolExecutor(max_workers=max(1, 2 * len(jobs))) as ex:
-        pending = {ex.submit(run_one, a, cfg, p, cwd[a], deadline, run_dir): a for a, p in jobs.items()}
+        pending = {ex.submit(_run_or_fail, a, cfg, p, cwd[a], deadline, run_dir): a for a, p in jobs.items()}
         while pending:
             done, _ = cf.wait(pending, return_when=cf.FIRST_COMPLETED)
             for f in done:
@@ -153,5 +167,5 @@ def run_all(jobs, cfg, cwd, run_dir, deadline, on_done=None):
                 out[a] = f.result()
                 more = on_done(a, out[a][0]) if on_done else None
                 for n, (p, c, d) in (more or {}).items():
-                    pending[ex.submit(run_one, n, cfg, p, c, d, run_dir)] = n
+                    pending[ex.submit(_run_or_fail, n, cfg, p, c, d, run_dir)] = n
     return out
