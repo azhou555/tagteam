@@ -129,11 +129,14 @@ def distrust(ev):
     _update(ev, lambda d: d.update(untrusted=time.time()))
 
 
-def _hooks_skipped(ev):
-    """True when the agent skips the hooks that record calls until the user approves them: no call on record then
-    says nothing about who wrote."""
+def check_hooks(ev):
+    """Distrust the window when the agent skips the hooks that record calls until the user approves them: no call on
+    record then says nothing about who wrote. Asked as a turn starts, as a Stop begins, and again in `owners`: that
+    stamp is later than the Stop's snapshot, so it also covers the next round, and an approval given in between can't
+    vouch for the writes before it."""
     trust = harnesses.get(ev.agent).hook_trust
-    return bool(trust) and trust(("PreToolUse", "PostToolUse")) in ("unapproved", "stale")
+    if trust and trust(("PreToolUse", "PostToolUse")) in ("unapproved", "stale"):
+        distrust(ev)
 
 
 def post(ev, cfg):
@@ -228,8 +231,7 @@ def owners(ev, cfg, s, base, since, head, artifacts):
     vouch for this window and every change counts as the session's own, as before the ledger. Logs one shadow.jsonl
     line either way."""
     repo = s.get("repo")
-    if _hooks_skipped(ev):
-        distrust(ev)                                 # stamped, so a held window stays untrusted after the approval
+    check_hooks(ev)
     d, calls = _window(ev, since)
     in_repo = [a for a in artifacts if not os.path.isabs(a["path"])]
     blobs = changes.tree_deltas(repo, base, head) if repo and base and head and in_repo else {}

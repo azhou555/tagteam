@@ -116,6 +116,16 @@ class Breaker(unittest.TestCase):
                     self.assertFalse(quota.cooling("agy"))
         self.assertTrue(quota.cooling("agy"))
 
+    def test_a_malformed_failure_count_starts_over(self):
+        for bad in ('{"agy": "1"}', '["agy"]'):
+            with self.subTest(bad):
+                state.path("cooldowns.json").unlink(missing_ok=True)
+                state.path("failures.json").write_text(bad)
+                limits.note_result("agy", False, CFG)
+                self.assertFalse(quota.cooling("agy"))
+                limits.note_result("agy", False, CFG)
+                self.assertTrue(quota.cooling("agy"))
+
     def test_breaker_state_error_does_not_break_the_run(self):
         h = mock.Mock(reviewer=mock.Mock(**{"argv.return_value": (["x"], None, None), "parse.return_value": None,
                                             "usage.return_value": {}}))
@@ -385,6 +395,14 @@ class Guards(HookRig, unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(out["systemMessage"], "[tagteam] ■ not reviewed: hook error, see tagteam.log")
         self.assertIn("hook error", [r["msg"] for r in state.read_jsonl(state.path("tagteam.log"), 0)])
+
+    def test_a_hook_error_says_not_reviewed_even_when_the_log_cannot_be_written(self):
+        self.start()
+        state.path("tagteam.log").unlink(missing_ok=True)
+        state.path("tagteam.log").mkdir()
+        with mock.patch.object(self.core.changes, "snapshot", side_effect=RuntimeError("boom")):
+            out = self.stop()
+        self.assertEqual(out["systemMessage"], "[tagteam] ■ not reviewed: hook error, see tagteam.log")
 
     def test_unreadable_safety_list_fails_closed(self):
         for name in ("disabled.json", "cooldowns.json"):

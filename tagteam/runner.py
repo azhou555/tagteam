@@ -131,9 +131,12 @@ def run_one(agent, cfg, prompt, cwd, deadline, run_dir):
             quota.cooldown(agent, _quota_minutes(said, cfg["limits"]["cooldown_min"] * 4))
         else:
             limits.note_result(agent, False, cfg)
-    state.write_json(os.path.join(workdir, "result.json"), {"meta": rec, "result": result,
-                                                             "stdout_tail": (stdout or "")[-4000:],
-                                                             "stderr_tail": (stderr or "")[-4000:]})
+    try:
+        state.write_json(os.path.join(workdir, "result.json"), {"meta": rec, "result": result,
+                                                                 "stdout_tail": (stdout or "")[-4000:],
+                                                                 "stderr_tail": (stderr or "")[-4000:]})
+    except OSError as e:                             # a record for debugging: the verdict stands without it
+        state.log("reviewer result not saved", reviewer=agent, error=repr(e))
     return rec, result
 
 

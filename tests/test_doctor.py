@@ -302,6 +302,16 @@ class CodexTrust(unittest.TestCase):
         self.records({**{k: "sha256:approved" for k in codex_h._our_keys()}, stop: "sha256:new"})
         self.assertEqual(codex_h.hook_trust(), "trusted")                             # re-approving Stop is enough
 
+    def test_trust_can_be_asked_for_some_events_only(self):
+        tools = ("PreToolUse", "PostToolUse")
+        with contextlib.redirect_stdout(io.StringIO()):
+            codex_h.install("/bin/tagteam", 100, dry_run=False)
+            self.records({k: "sha256:approved" for k in codex_h._our_keys()})
+            codex_h.install("/bin/tagteam", 540, dry_run=False)                       # only the Stop timeout changes
+        self.assertEqual((codex_h.hook_trust(), codex_h.hook_trust(tools)), ("stale", "trusted"))
+        self.records({k: "sha256:new" for k in codex_h._our_keys() if ":post_tool_use:" not in k})
+        self.assertEqual(codex_h.hook_trust(tools), "unapproved")
+
     def test_a_second_install_still_knows_the_first_ones_stale_approvals(self):
         with contextlib.redirect_stdout(io.StringIO()):
             codex_h.install("/bin/tagteam", 100, dry_run=False)
