@@ -95,8 +95,8 @@ def _spawn(argv, stdin, cwd, timeout):
         changes.kill_group(proc)
         try:
             stdout, stderr = proc.communicate(timeout=KILL_GRACE_S)
-        except subprocess.TimeoutExpired:            # something the kill missed still holds the pipes
-            stdout = stderr = ""
+        except subprocess.TimeoutExpired as e:       # something the kill missed still holds the pipes
+            stdout, stderr = ((b or b"").decode(errors="replace") for b in (e.stdout, e.stderr))
         return stdout, stderr, proc.returncode, True
 
 
