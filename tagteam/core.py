@@ -100,7 +100,7 @@ def _unstarted(ev):
 def start_failed(ev):
     """turn_start raised, so this turn has no baseline of its own. The session's last review point may still cover it
     (`missed_start` decides at Stop, once git answers): it becomes this turn's, with its own request, rounds and
-    verdict cache."""
+    verdict cache. What was reviewed before it is no part of this turn, so the turn's whole diff starts there too."""
     if ev.prompt.lstrip().startswith(MARKER):        # our own block message, as in turn_start: not a new turn
         return
     sf = _session_file(ev)
@@ -110,14 +110,18 @@ def start_failed(ev):
         if s:
             state.write_json(sf, {**s, "turn_id": ev.turn_id or uuid.uuid4().hex[:12], "digests": {}, "round": 0,
                                   "prompt": intent(ev.prompt, s.get("prompt", "")), "hold": True,
-                                  "carried": bool(s.get("prior")), "reverted_prior": []})
+                                  "carried": bool(s.get("prior")), "reverted_prior": [],
+                                  "turn_baseline": s.get("baseline"),
+                                  "turn_baseline_ts": s.get("baseline_ts", s.get("started")),
+                                  "outside_touched": [p for p in s.get("touched", [])
+                                                      if not changes.in_repo(p, s.get("repo"))]})
 
 
 def missed_start(ev, repo):
-    """For a Stop in `repo` whose turn start failed with no earlier review point there to diff against: "new" the
-    first time, "told" after that. None when the Stop can go on."""
+    """For a Stop in `repo` (None: outside any) whose turn start failed with no earlier review point there to diff
+    against: "new" the first time, "told" after that. None when the Stop can go on."""
     failed, s = state.read_json(_unstarted(ev)), state.read_json(_session_file(ev)) or {}
-    if not failed or not repo or (s.get("baseline") and s.get("repo") == repo):
+    if not failed or (s.get("repo") == repo and (s.get("baseline") or not repo)):
         return None
     state.write_json(_unstarted(ev), {**failed, "told": True})
     return "told" if failed.get("told") else "new"

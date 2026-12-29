@@ -447,6 +447,31 @@ class Guards(HookRig, unittest.TestCase):
                 pathlib.Path(before, "other.py").write_text("b = 1\n" * 20)
                 self.assertEqual((self.stop(self.blocker()), self.calls), ({}, []))    # said once; `before` isn't reviewed
 
+    def test_a_stop_outside_any_repo_after_a_failed_start_leaves_the_old_repo_alone(self):
+        self.start()                                                 # in a repo, with a change nobody reviewed yet
+        pathlib.Path(self.repo, "feature.py").write_text("a = 1\n" * 20)
+        self.repo = tempfile.mkdtemp()
+        self.failed_start()
+        self.assertIn("not reviewed: hook error at the start", self.stop(self.blocker()).get("systemMessage", ""))
+        self.assertEqual((self.stop(self.blocker()), self.calls), ({}, []))
+
+    def test_a_rebuttal_in_a_recovered_turn_covers_only_that_turn(self):
+        outside = pathlib.Path(tempfile.mkdtemp(), "approved_outside.py")
+        self.start()
+        pathlib.Path(self.repo, "approved.py").write_text("b = 1\n" * 20)
+        outside.write_text("c = 1\n" * 20)
+        self.run_hook("claude", "x", self.claude("PostToolUse", tool_name="Write", tool_input={"file_path": str(outside)}))
+        self.stop(change=False)
+        self.assertIn("approved_outside.py", self.calls[-1]["copilot"])      # both were reviewed and passed
+        self.failed_start("now add the feature")
+        self.assertEqual(self.stop(self.blocker()).get("decision"), "block")
+        with mock.patch.object(runner, "run_all", self.fake_run_all(self.blocker())):    # the author answers, no edit
+            self.run_hook("claude", "x", self.claude("Stop", stop_hook_active=True, last_assistant_message="it is right"))
+        self.assertEqual(len(self.calls), 3)
+        self.assertIn("it is right", self.calls[-1]["copilot"])
+        self.assertIn("feature.py", self.calls[-1]["copilot"])
+        self.assertNotIn("approved", self.calls[-1]["copilot"])
+
     def test_git_recovering_before_stop_asks_reviewers_again_about_a_diff_blocked_last_turn(self):
         self.start()
         self.assertEqual(self.stop(self.blocker()).get("decision"), "block")
