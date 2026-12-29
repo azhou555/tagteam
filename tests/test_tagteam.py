@@ -103,23 +103,25 @@ class Changes(unittest.TestCase):
             self.assertIn("[diff cut at 100 bytes]", changes.capped_diff(repo))
             self.assertTrue(runner._spawn(["sleep", "30"], None, repo, 0.2)[3])      # a timed-out reviewer, same race
 
-    def test_a_diff_drivers_helper_holding_stderr_never_hangs(self):
+    def test_a_diff_drivers_helper_holding_a_pipe_never_hangs(self):
         """The helper runs in its own session, so killing git's group can't reach it."""
         d = pathlib.Path(tempfile.mkdtemp())
-        helper = (f"import subprocess; p = subprocess.Popen(['sleep', '20'], start_new_session=True, "
-                  f"stdout=subprocess.DEVNULL); open({str(d / 'pids')!r}, 'a').write(f'{{p.pid}} ')")
+        helper = (f"import os, subprocess; p = subprocess.Popen(['sleep', '20'], start_new_session=True, "
+                  f"**{{os.environ['QUIET']: subprocess.DEVNULL}}); open({str(d / 'pids')!r}, 'a').write(f'{{p.pid}} ')")
         (d / "helper.py").write_text(helper)
         (d / "driver.sh").write_text(f"#!/bin/sh\n{sys.executable} {d}/helper.py\nhead -c 4000 /dev/zero | tr '\\0' x\n")
         (d / "driver.sh").chmod(0o755)
-        repo, t0 = make_repo(), time.time()
+        repo = make_repo()
         pathlib.Path(repo, "a.py").write_text("y = 1\n")
         try:
-            with mock.patch.dict(os.environ, GIT_EXTERNAL_DIFF=str(d / "driver.sh")), \
-                    mock.patch.object(changes, "DRAIN_S", 0.3, create=True):
-                self.assertEqual(changes.capped_diff(repo), "x" * 4000)
-                with mock.patch.object(changes, "MAX_DIFF_BYTES", 100):
-                    self.assertIn("[diff cut at 100 bytes]", changes.capped_diff(repo))
-            self.assertLess(time.time() - t0, 10)
+            for quiet in ("stdout", "stderr", "stdin"):          # holds stderr, holds stdout, holds both
+                t0 = time.time()
+                with self.subTest(quiet), mock.patch.object(changes, "DRAIN_S", 0.3), \
+                        mock.patch.dict(os.environ, GIT_EXTERNAL_DIFF=str(d / "driver.sh"), QUIET=quiet):
+                    self.assertEqual(changes.capped_diff(repo), "x" * 4000)
+                    with mock.patch.object(changes, "MAX_DIFF_BYTES", 100):
+                        self.assertEqual(changes.capped_diff(repo), "x" * 100 + "\n... [diff cut at 100 bytes]")
+                    self.assertLess(time.time() - t0, 10)
         finally:
             for pid in (d / "pids").read_text().split():
                 with contextlib.suppress(ProcessLookupError):
