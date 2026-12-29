@@ -1,5 +1,4 @@
 """Detect what a turn changed by diffing working-tree snapshots, not by trusting tool names."""
-import contextlib
 import fnmatch
 import hashlib
 import os
@@ -30,10 +29,15 @@ def _drain(stream, head, keep=4000):
             keep -= len(chunk)
 
 
-def kill_group(pid):
-    """SIGKILL a child's process group. It may have just exited: Linux then says ESRCH, macOS EPERM."""
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(pid, signal.SIGKILL)
+def kill_group(proc):
+    """SIGKILL a child's process group. It may have just exited: Linux then says ESRCH, macOS EPERM. EPERM alone
+    doesn't prove that, so the child itself is killed too (a no-op once it has exited)."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        proc.kill()
 
 
 def capped_diff(repo, *args):
@@ -47,7 +51,7 @@ def capped_diff(repo, *args):
         out = p.stdout.read(MAX_DIFF_BYTES + 1)
         cut = len(out) > MAX_DIFF_BYTES
         if cut:                                      # the group: a diff driver holding stderr open must go too
-            kill_group(p.pid)
+            kill_group(p)
         p.wait()
         drain.join()
         why = b"".join(head).decode(errors="replace").strip()

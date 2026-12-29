@@ -41,7 +41,9 @@ plans and designs ask for two, so today each of them ends with `▲ code/tests n
       and Copilot is only reached when one of those can't review
 - [x] 2026-12-29: reinstalled from `main` at 7c0bca4; the installed files match that commit, hooks point at that install,
       doctor is clean. Before the merge, a real two-check Codex review ran with only the main pair listed
-- [ ] One real review by Claude Code of a Codex turn, in the new order
+- [x] Order checked live: `tagteam config` says `routing.mode = "ordered"` (the quota setting from 2026-10-27 is gone),
+      and the three reviewed Claude turns of 2026-12-29 all had `codex` first and `agy` second
+- [ ] The same for a real Codex turn: `claude` alone on a small change, `agy` second on a large one. Simulated only
 
 **Not in this plan.** Removing any agent's code, the Copilot model setting, quota routing weights.
 **Order.** PR #25 (menu bar) first, then units 1 and 2 as separate PRs. Both #25 and unit 2 edit `README.md`.

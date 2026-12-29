@@ -103,6 +103,21 @@ class Changes(unittest.TestCase):
             self.assertIn("[diff cut at 100 bytes]", changes.capped_diff(repo))
             self.assertTrue(runner._spawn(["sleep", "30"], None, repo, 0.2)[3])      # a timed-out reviewer, same race
 
+    def test_a_group_kill_that_is_refused_never_hangs(self):
+        repo, t0 = make_repo(), time.time()
+        driver = pathlib.Path(tempfile.mkdtemp(), "driver.sh")
+        driver.write_text("#!/bin/sh\nhead -c 4000 /dev/zero | tr '\\0' x\nexec sleep 20 2>/dev/null\n")
+        driver.chmod(0o755)
+        pathlib.Path(repo, "a.py").write_text("y = 1\n")
+        with mock.patch.object(os, "killpg", side_effect=PermissionError(1, "Operation not permitted")), \
+                mock.patch.object(changes, "MAX_DIFF_BYTES", 100), \
+                mock.patch.object(runner, "KILL_GRACE_S", 0.3, create=True):
+            with mock.patch.dict(os.environ, GIT_EXTERNAL_DIFF=str(driver)):
+                self.assertIn("[diff cut at 100 bytes]", changes.capped_diff(repo))
+            self.assertTrue(runner._spawn(["sleep", "20"], None, repo, 0.2)[3])
+            self.assertTrue(runner._spawn(["sh", "-c", "sleep 20 & wait"], None, repo, 0.2)[3])   # a child keeps the pipe
+        self.assertLess(time.time() - t0, 10)
+
     def test_a_huge_text_diff_is_cut_and_bad_bytes_dont_crash(self):
         """A .run installer: no NUL up front, so git diffs its binary payload as text."""
         repo = make_repo()
