@@ -116,12 +116,19 @@ class Changes(unittest.TestCase):
         try:
             for quiet in ("stdout", "stderr", "stdin"):          # holds stderr, holds stdout, holds both
                 t0 = time.time()
-                with self.subTest(quiet), mock.patch.object(changes, "DRAIN_S", 0.3), \
-                        mock.patch.dict(os.environ, GIT_EXTERNAL_DIFF=str(d / "driver.sh"), QUIET=quiet):
+                with self.subTest(quiet), mock.patch.dict(os.environ, GIT_EXTERNAL_DIFF=str(d / "driver.sh"), QUIET=quiet):
                     self.assertEqual(changes.capped_diff(repo), "x" * 4000)
                     with mock.patch.object(changes, "MAX_DIFF_BYTES", 100):
                         self.assertEqual(changes.capped_diff(repo), "x" * 100 + "\n... [diff cut at 100 bytes]")
                     self.assertLess(time.time() - t0, 10)
+            base = changes.snapshot(repo)
+            for i in range(13):
+                pathlib.Path(repo, f"f{i}.py").write_text("z = 1\n")
+            head, t0 = changes.snapshot(repo), time.time()
+            with mock.patch.dict(os.environ, GIT_EXTERNAL_DIFF=str(d / "driver.sh"), QUIET="stdin"):
+                files = changes.diff_trees(repo, base, head, [])
+            self.assertEqual([f["diff"] for f in files], ["x" * 4000] * 13)
+            self.assertLess(time.time() - t0, 15)       # the wait per file must not add up: setup may take 60 s at most
         finally:
             for pid in (d / "pids").read_text().split():
                 with contextlib.suppress(ProcessLookupError):
