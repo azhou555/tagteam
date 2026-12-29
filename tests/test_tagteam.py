@@ -91,6 +91,18 @@ class Changes(unittest.TestCase):
         arts = changes.diff_trees(repo, base, changes.snapshot(repo), [])
         self.assertEqual([(a["path"], a["status"]) for a in arts], [("a.py", "deleted")])
 
+    def test_a_cut_diff_survives_git_having_just_exited(self):
+        repo = make_repo()
+        pathlib.Path(repo, "a.py").write_text("y = 1\n" * 1000)
+
+        def exited(pid, sig, real=os.killpg):                # macOS: EPERM once every process in the group has exited
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                real(pid, sig)
+            raise PermissionError(1, "Operation not permitted")
+        with mock.patch.object(changes, "MAX_DIFF_BYTES", 100), mock.patch.object(os, "killpg", exited):
+            self.assertIn("[diff cut at 100 bytes]", changes.capped_diff(repo))
+            self.assertTrue(runner._spawn(["sleep", "30"], None, repo, 0.2)[3])      # a timed-out reviewer, same race
+
     def test_a_huge_text_diff_is_cut_and_bad_bytes_dont_crash(self):
         """A .run installer: no NUL up front, so git diffs its binary payload as text."""
         repo = make_repo()

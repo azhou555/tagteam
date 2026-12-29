@@ -3,14 +3,13 @@ import concurrent.futures as cf
 import json
 import os
 import re
-import signal
 import subprocess
 import tempfile
 import time
 import tomllib
 import traceback
 
-from . import harnesses, limits, quota, resources, state
+from . import changes, harnesses, limits, quota, resources, state
 
 RUBRICS = tomllib.loads(resources.text("rubrics.toml"))
 QUOTA_ERR = re.compile(r"rate.?limit|quota|usage limit|too many requests|\b429\b|insufficient (credits|balance)|"
@@ -92,7 +91,7 @@ def _spawn(argv, stdin, cwd, timeout):
         stdout, stderr = proc.communicate(stdin, timeout=timeout)
         return stdout, stderr, proc.returncode, False
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        changes.kill_group(proc.pid)
         stdout, stderr = proc.communicate()
         return stdout, stderr, proc.returncode, True
 
