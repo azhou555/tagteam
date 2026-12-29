@@ -19,8 +19,8 @@ class Doctor(unittest.TestCase):
         self.d = pathlib.Path(tempfile.mkdtemp())
         self.entry = self.d / "tagteam"
         self.entry.write_text("")
-        self.paths = {n: self.d / f"{n}.json" for n in ALL_AGENTS}
-        self.logged_in = {n: True for n in ALL_AGENTS}
+        self.paths = {n: self.d / f"{n}.json" for n in harnesses.ALL}
+        self.logged_in = {n: True for n in harnesses.ALL}
         self.addCleanup(clear_user_config)
         self.detected = list(ALL_AGENTS)
         self.ps = [mock.patch.object(harnesses, "detected", side_effect=lambda: list(self.detected)),
@@ -46,9 +46,20 @@ class Doctor(unittest.TestCase):
 
     def test_doctor_columns_align(self):
         self.detected.append("opencode")
-        self.paths["opencode"], self.logged_in["opencode"] = self.d / "opencode.json", True
+        write_user_config(use_toml(["opencode"]))
         _, out = self.run_doctor()
         self.assertTrue(self.line(out, "opencode").startswith("opencode "))
+
+    def test_status_lists_headroom_for_agents_in_use(self):
+        write_user_config(use_toml(["codex", "agy"]))
+        out = io.StringIO()
+        with mock.patch("tagteam.quota.headroom", return_value=0.5), contextlib.redirect_stdout(out):
+            cli.status(7)
+        self.assertEqual([l.split()[0] for l in out.getvalue().split("\n\n")[0].splitlines()[1:]], ["agy", "claude", "codex"])
+
+    def test_a_problem_shows_an_optional_agent_nobody_set_up(self):
+        health.save({"authors": {"agy": {"status": "needs_you", "reason": "stale hooks → tagteam install"}}})
+        self.assertIn("stale hooks", self.line(self.run_doctor()[1], "agy"))
 
     def test_doctor_shows_health_and_fix_runs_tick(self):
         write_user_config(use_toml(["codex"]))
@@ -99,7 +110,10 @@ class Doctor(unittest.TestCase):
         self.detected.remove("copilot")
         rc, out = self.run_doctor()
         self.assertEqual(rc, 0)
-        self.assertIn("not installed", self.line(out, "copilot"))
+        self.assertEqual([l.split()[0] for l in out.splitlines()], ["claude", "codex"])     # optional ones: not set up
+        self.hooks("copilot")
+        self.assertIn("not installed", self.line(self.run_doctor()[1], "copilot"))
+        self.paths["copilot"].unlink()
         write_user_config(use_toml(["agy"]))
         rc, out = self.run_doctor()
         self.assertEqual(rc, 1)

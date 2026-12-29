@@ -3,7 +3,8 @@
 When a coding agent finishes a turn that changed code, a design doc, or a plan, a _different_ agent
 reviews the change, read-only. For a large change, a plan or a design, the author waits for the review and
 is told to fix any real problem before the turn ends. A small code change is reviewed in the background
-instead, and its findings come back as suggestions. Works with Claude Code, Codex, Copilot CLI, Antigravity (`agy`), and OpenCode. Hooks fail open: if
+instead, and its findings come back as suggestions. Built around Claude Code and Codex reviewing
+each other; Copilot CLI, Antigravity (`agy`) and OpenCode are [optional](#optional-agents). Hooks fail open: if
 tagteam breaks, your agent is never blocked.
 
 Everything stays on your machine. tagteam calls the agent apps you already have installed and logged in;
@@ -15,7 +16,8 @@ Design notes: [DESIGN.md](DESIGN.md) and
 ## Install
 
 You need Python 3.11+, `git`, [`uv`](https://docs.astral.sh/uv/) (or `pipx`), and at least two of the
-supported agents installed and logged in with your own account: one to write, one to review.
+supported agents installed and logged in with your own account: one to write, one to review. Claude Code and
+Codex are the pair it sets up by default.
 
 ```sh
 uv tool install git+https://github.com/azhou555/tagteam@v0.2.0
@@ -52,8 +54,8 @@ you confirm:
    every entry it adds is tagged, your own hooks are untouched, and a backup is saved next to each file as
    `*.tagteam-bak-<time>` each time it writes one (the `updated` line names it). Each file is replaced in
    one step, so a failed write leaves it as it was. Re-running replaces only tagteam's own entries, so after
-   any failure, fix the cause and run `tagteam install` again. It wires only the agents it finds installed;
-   `--agents claude,codex` names them explicitly.
+   any failure, fix the cause and run `tagteam install` again. It wires Claude Code and Codex if installed, plus
+   any [optional agent](#optional-agents) it already wired; `--agents claude,codex` names them explicitly.
 4. **Next steps.** Codex approval if needed, a first change to try, and `tagteam doctor`'s health check.
 
 On a terminal each agent has its own color (claude orange, codex mint, copilot lavender, agy blue,
@@ -262,6 +264,21 @@ If SwiftBar has no plugin folder yet, `install` uses `~/SwiftBar`. `install` als
 Run artifacts (the request, each reviewer's raw output, the verdict) are in `~/.tagteam/state/runs/<id>/`.
 Errors go to `~/.tagteam/state/tagteam.log`. Set `TAGTEAM_HOME` to keep tagteam's data somewhere else.
 
+## Optional agents
+
+Copilot CLI, Antigravity (`agy`) and OpenCode work as authors and reviewers too, but `tagteam install` and
+`tagteam doctor` leave them out until you use them. To add one:
+
+```sh
+tagteam install --all                                        # offers and wires every agent you have installed
+tagteam install --reviewers codex,claude,agy                 # agy reviews; its own turns aren't
+tagteam install --reviewers codex,claude,agy --authors claude,codex,agy    # agy's turns are reviewed too
+```
+
+The order of `reviewers.use` is main reviewer, then secondary. With `codex, claude, agy`, Claude Code and Codex
+review each other, and `agy` joins only when a change needs two reviewers or one of them can't review. An agent
+with tagteam's hooks, or in `reviewers.use`, counts as in use, so upgrading leaves an existing setup as it is.
+
 ## Configuration
 
 Defaults work with no config beyond the reviewer list. Put your changes in `~/.tagteam/config.toml`.
@@ -270,7 +287,7 @@ Defaults work with no config beyond the reviewer list. Put your changes in `~/.t
 | Key                                   | Default                                 | Meaning                                                                                                        |
 | ------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `reviewers.use`                       | none                                    | Agents that may review your code, in preference order. Set by `tagteam install`                                |
-| `authors.review`                      | every agent                             | Whose turns get reviewed                                                                                       |
+| `authors.review`                      | every agent                             | Whose turns get reviewed, once `tagteam install` wires them                                                    |
 | `triggers.kinds`                      | `["code", "plan", "design"]`            | Which kinds of change start a review                                                                           |
 | `triggers.min_changed_lines`          | `5`                                     | Smaller code changes are skipped in round 1                                                                    |
 | `review.per_change`                   | `small=1, large=2, high_risk=2, docs=2` | Reviewers per change                                                                                           |

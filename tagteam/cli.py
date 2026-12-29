@@ -158,7 +158,10 @@ def status(days):
     cfg = config.load()
     now = time.time()
     print("Headroom (fraction of usage limit left):")
+    shown = harnesses.in_use(cfg)
     for a, ac in cfg["routing"]["quota"]["agents"].items():
+        if a not in shown:
+            continue
         h = quota.headroom(a, cfg, now)
         tier = ac["tier"]
         print(f"  {a:8} {tier:8} {'unknown' if h is None else f'{h:.0%}'}")
@@ -204,8 +207,9 @@ def show_config():
 def main(argv=None):
     p = argparse.ArgumentParser(
         prog="tagteam", formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Cross-agent review for coding agents. When Claude Code, Codex, Copilot CLI, Antigravity (agy)\n"
-                    "or OpenCode finishes a turn that changed code, a plan or a design, a different agent reviews the change.",
+        description="Cross-agent review for coding agents. When Claude Code or Codex finishes a turn that changed\n"
+                    "code, a plan or a design, a different agent reviews the change. Copilot CLI, Antigravity (agy)\n"
+                    "and OpenCode are optional: `tagteam install --all`.",
         epilog="Start with `tagteam install`. Then `tagteam doctor` checks each agent, `tagteam watch` shows\n"
                "reviews live, and `tagteam config` prints every setting.")
     sub = p.add_subparsers(dest="cmd", metavar="command")
@@ -220,7 +224,8 @@ def main(argv=None):
     s.add_argument("--days", type=int, default=7)
     i = sub.add_parser("install", help="pick reviewers and add tagteam's hooks to your agents (asks before writing)")
     i.add_argument("--dry-run", action="store_true", help="show what would change, with a diff of each file; write nothing")
-    i.add_argument("--agents", help="agents to wire hooks for (default: the ones installed on this machine)")
+    i.add_argument("--agents", help="agents to wire hooks for (default: Claude Code, Codex and any already wired)")
+    i.add_argument("--all", action="store_true", help="also offer the optional agents: Copilot CLI, Antigravity (agy), OpenCode")
     i.add_argument("--reviewers", help="agents that may review your changes, in order; saves reviewers.use")
     i.add_argument("--authors", help="agents whose turns get reviewed; saves authors.review")
     i.add_argument("--menubar", action=argparse.BooleanOptionalAction, default=True,
@@ -274,8 +279,8 @@ def main(argv=None):
         if bad:
             p.error(f"unknown agent: {', '.join(bad)} (choose from {', '.join(harnesses.ALL)})")
         try:
-            agents = a.agents.split(",") if a.agents else harnesses.detected()
-            rc = install.run(agents, names["reviewers"], names["authors"], a.yes, a.dry_run, a.menubar)
+            agents = a.agents.split(",") if a.agents else None
+            rc = install.run(agents, names["reviewers"], names["authors"], a.yes, a.dry_run, a.menubar, a.all)
         except config.ConfigError as e:
             sys.exit(f"config error: {e}")
         sys.exit(rc)
