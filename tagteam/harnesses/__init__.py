@@ -46,8 +46,10 @@ def has_hooks(name):
 def in_use(cfg):
     """The agents to show: the main ones, and each optional one that has tagteam's hooks or is a reviewer."""
     revs = cfg["reviewers"]
-    return [n for n in ALL if n in MAIN or n in (revs.get("use") or []) or has_hooks(n)
-            or revs.get(n, {}).get("enabled") is True]             # an old config's reviewer, not yet confirmed
+    use = revs.get("use")
+    if use is None:                             # an old config's reviewers, until a list is saved
+        use = [n for n in ALL if revs.get(n, {}).get("enabled") is True]
+    return [n for n in ALL if n in MAIN or n in use or has_hooks(n)]
 
 
 def detected():
