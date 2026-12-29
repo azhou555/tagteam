@@ -21,12 +21,16 @@ def git(repo, *args, env=None, check=True):
     return r.stdout
 
 
-def _drain(stream, head, keep=4000):
-    """Read `stream` to EOF, keeping only its first `keep` bytes in `head`."""
-    while chunk := stream.read(65536):
+DRAIN_S = 5                 # git has exited, so what it said is already in the pipe
+
+
+def _drain(fd, head, keep=4000):
+    """Read `fd` to EOF and close it, keeping only its first `keep` bytes in `head`."""
+    while chunk := os.read(fd, 65536):
         if keep > 0:
             head.append(chunk[:keep])
             keep -= len(chunk)
+    os.close(fd)
 
 
 def kill_group(proc):
@@ -43,17 +47,23 @@ def kill_group(proc):
 def capped_diff(repo, *args):
     """`git diff` text cut at MAX_DIFF_BYTES. Git diffs a file as text when its first 8000 bytes hold no NUL
     (a .run installer: a script with a binary payload), so a 1 GB "text" diff must not load whole."""
-    with subprocess.Popen(["git", "-C", str(repo), "diff", *args], stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, start_new_session=True) as p:
-        head = []
-        drain = threading.Thread(target=_drain, args=(p.stderr, head), daemon=True)   # a chatty diff driver
-        drain.start()                                # can neither block on a full pipe nor fill memory or disk
+    # The thread owns stderr: a chatty diff driver can neither block on a full pipe nor fill memory or disk, and one
+    # that leaves a process holding the pipe leaves only this thread waiting.
+    head, (err, err_w) = [], os.pipe()
+    drain = threading.Thread(target=_drain, args=(err, head), daemon=True)
+    drain.start()
+    try:
+        p = subprocess.Popen(["git", "-C", str(repo), "diff", *args], stdout=subprocess.PIPE, stderr=err_w,
+                             start_new_session=True)
+    finally:
+        os.close(err_w)
+    with p:
         out = p.stdout.read(MAX_DIFF_BYTES + 1)
         cut = len(out) > MAX_DIFF_BYTES
-        if cut:                                      # the group: a diff driver holding stderr open must go too
+        if cut:                                      # the group: a diff driver must go too
             kill_group(p)
         p.wait()
-        drain.join()
+        drain.join(DRAIN_S)
         why = b"".join(head).decode(errors="replace").strip()
     if p.returncode != 0 and not cut:
         raise RuntimeError(f"git diff {' '.join(args)}: {why}")

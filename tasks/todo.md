@@ -39,10 +39,11 @@ plans and designs ask for two, so today each of them ends with `▲ code/tests n
 - [x] 2026-12-29: `reviewers.use = ["codex", "claude", "agy", "copilot"]` (user's choice; old file kept as
       `config.toml.bak-20261229`). Claude and Codex review each other first, `agy` is second when a change needs two,
       and Copilot is only reached when one of those can't review
-- [x] 2026-12-29: reinstalled from `main` at 7c0bca4; the installed files match that commit, hooks point at that install,
+- [x] 2026-12-29: reinstalled from `main` at 7c0bca4, then 3c49ad0 (#28); the installed files match, hooks point at that install,
       doctor is clean. Before the merge, a real two-check Codex review ran with only the main pair listed
 - [x] Order checked live: `tagteam config` says `routing.mode = "ordered"` (the quota setting from 2026-10-27 is gone),
-      and the three reviewed Claude turns of 2026-12-29 all had `codex` first and `agy` second
+      and the three reviewed Claude turns of 2026-12-29 all had `codex` first and `agy` second.
+      All three needed two reviewers; a small Claude change (`codex` alone) is simulated only
 - [ ] The same for a real Codex turn: `claude` alone on a small change, `agy` second on a large one. Simulated only
 
 **Not in this plan.** Removing any agent's code, the Copilot model setting, quota routing weights.
