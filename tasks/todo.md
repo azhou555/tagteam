@@ -7,6 +7,10 @@
 **Goal.** Claude Code and Codex are what tagteam sets up and shows. Copilot, Antigravity (`agy`) and OpenCode still
 work, but stay out of sight until you turn them on. No existing setup loses reviews by upgrading.
 
+**Shape to keep (user, 2026-12-29): a main reviewer, then a secondary.** Claude Code and Codex review each other
+first. An optional agent is the second reviewer, only on changes that need two. `reviewers.use` order already gives
+this in `ordered` mode: main agents first, then optional ones.
+
 **When an optional agent is on.** It is in `reviewers.use`, or its tagteam hooks are installed and it is in
 `authors.review`. This uses what is already saved, so there is no new config key that could disagree with it.
 `authors.review` keeps all five as its default: hooks decide whose turns reach tagteam, and narrowing the default
@@ -26,17 +30,17 @@ plans and designs ask for two, so today each of them ends with `▲ code/tests n
 - [ ] `tagteam install`: list, pickers and hooks cover Claude Code, Codex and optional agents already on. One dim line
       names the rest and `tagteam install --all`, which offers every agent. `--agents`, `--reviewers` and `--authors`
       still accept any name
+- [ ] `tagteam install` lists main agents before optional ones, so the default order is main, then secondary
 - [ ] `tagteam install` with fewer than two agents to show, but an optional one installed: point to `--all`
 - [ ] `doctor` and `status`: skip optional agents that are off. A standing problem is always shown
 - [ ] README, `--help` text and the "Works with" line: the two main agents first, an "Optional agents" section after
 - [ ] Tests: fresh install, existing five-agent setup unchanged, `--all`, explicit names, no terminal
 
-### Unit 3: this Mac (needs its own yes; back up `config.toml` first)
-- [ ] `reviewers.use = ["codex", "claude", "copilot", "agy"]`. Claude's large changes get Codex + Copilot, Codex's get
-      Claude + Copilot, and `agy` steps in when one fails. Today it is codex, agy, copilot, claude
-- [ ] `authors.review = ["claude", "codex", "copilot", "agy"]`: OpenCode off, so its turns are no longer reviewed (its
-      last reviewed turn was 2026-11-01). `agy` stays: 45 reviewed turns in the last 30 days
-- [ ] Reinstall, then `tagteam doctor` and one real review from each main agent
+### Unit 3: this Mac
+- [x] 2026-12-29: `reviewers.use = ["codex", "claude", "agy", "copilot"]` (user's choice; old file kept as
+      `config.toml.bak-20261229`). Claude and Codex review each other first, `agy` is second when a change needs two,
+      and Copilot is only reached when one of those can't review
+- [ ] After units 1 and 2: reinstall, then `tagteam doctor` and one real review from each main agent
 
 **Not in this plan.** Removing any agent's code, the Copilot model setting, quota routing weights.
 **Order.** PR #25 (menu bar) first, then units 1 and 2 as separate PRs. Both #25 and unit 2 edit `README.md`.
