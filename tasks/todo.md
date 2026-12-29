@@ -697,3 +697,10 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
 - [x] Tests: huge non-UTF-8 "text" diff is cut and doesn't crash (fails on old code with the same
       UnicodeDecodeError); hook error entry is bounded. Full suite 558 OK.
 - [x] Trimmed the 5 oversized lines from `~/.tagteam/state/tagteam.log` (889 kept); `~/.tagteam` 5.4 GB → 25 MB
+
+## Compact menu bar (2026-12-28)
+
+- [x] One short row per item, color on icons, times and locations on the right; history, counts and minor notes in
+      submenus. Same live state: 821 × 547 pt and 21 rows before, 431 × 224 pt and 8 rows after (an `NSMenu` built
+      from the plugin output with SwiftBar 2.1.1's rules, not a screenshot)
+- [x] Tests: rows stay short, and the full claim and problem text are still in the menu

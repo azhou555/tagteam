@@ -416,9 +416,10 @@ class Display(unittest.TestCase):
         live.record_run(self.run_rec(prior=2))
         live.record_run(self.run_rec(confirm=True, blocking=1, prior=2))
         out = live.render_swiftbar()
-        self.assertIn(f"✓ Issues resolved: all 2 fixed and re-checked · blocking | color={live.CODE['resolved']['hex']}", out)
-        self.assertIn(f"✗ Unresolved: 1 issue still open after 2 fix rounds · blocking | color={live.CODE['blocked']['hex']}",
-                      out)                                     # unresolved is the code axis: ✗, red
+        self.assertIn('  resolved | tooltip="✓ Issues resolved: all 2 fixed and re-checked · blocking"', out)
+        row = next(ln for ln in out.splitlines() if "  1 still open | " in ln)
+        self.assertIn('tooltip="✗ Unresolved: 1 issue still open after 2 fix rounds · blocking"', row)
+        self.assertIn(f"sfcolor1={live.CODE['blocked']['hex']}", row)     # unresolved is the code axis: ✗, red
         self.assertEqual(live.KINDS["unresolved"]["icon"], "✗")
         self.assertEqual(live.KINDS["resolved"]["label"], "Issues resolved")
 

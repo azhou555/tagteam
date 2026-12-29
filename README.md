@@ -241,17 +241,18 @@ no agent has shown yet.
 **Menu bar (macOS).** With [SwiftBar](https://github.com/swiftbar/SwiftBar) installed
 (`brew install --cask swiftbar`), `install` adds a menu bar item covering every agent, updated every second.
 The detail lives here, out of the agents' way. The title is the sage two-person icon, then the worst problem
-and the code state (`■ · ✗ 2`, `⟳ 12s` while a review runs), or just the icon when all is well. The
-dropdown, in order:
+and the code state (`■ ✗ 2`, `⟳` while a review runs), or just the icon when all is well. The dropdown has
+one short row per item, and only for what exists. In order:
 
 1. Problems: each session's turn problem (from its latest run in the last day, naming the session), then
-   standing ones (paused, disabled, needs you, hook approval, hook errors). Clicking one runs its fix
-   (`tagteam doctor --clear` in a terminal, the log, or the run folder).
-2. Open issues per session: blocking, then not blocking, then minor notes from the last verdict. Each row
-   opens the whole finding (location, claim, evidence, fix); past 8 in a section the rest go in a submenu.
-3. Running reviews.
-4. History: reviews today and this week, per author and reviewer, and recent reviews; click one to open its
-   run folder.
+   standing ones (paused, disabled, needs you, hook approval, hook errors). Hover for the full text. Clicking
+   one runs its fix (`tagteam doctor --clear` in a terminal, the log, or the run folder).
+2. Open issues: the ones to fix, then suggestions, each with its file and line (macOS 14 or later). A row's
+   submenu has the whole finding (location, severity, reviewers, session, claim, evidence, fix); past 5 in a
+   section the rest go in a submenu.
+3. Running reviews, with the time so far. The submenu has the round and each reviewer's progress.
+4. Submenus for minor notes from the last verdict, recent reviews (hover for the full summary, click to open
+   the run folder), and review counts today and this week, per author and reviewer.
 
 If SwiftBar has no plugin folder yet, `install` uses `~/SwiftBar`. `install` also adds
 `~/Applications/tagteam.app`, so typing "tagteam" in Spotlight brings the item back. Without SwiftBar, or on Linux, the menu bar is skipped;

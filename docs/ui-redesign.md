@@ -171,6 +171,14 @@ problem, then the code state (`■ · ✗ 2`), or just the person icon when all 
 
 Health rows that are all `ok` are hidden.
 
+**Compact pass (2026-12-28).** The dropdown measured 821 × 547 pt with 21 rows for four suggestions. It now
+keeps one short row per problem, open issue and running review, and moves the rest (minor notes, recent
+reviews, counts) into submenus: 431 × 224 pt and 8 rows for the same state. This replaces parts of the list above:
+- Color is on the icon or the problem row, not on every line. Rows truncate; the full text is in the submenu or tooltip.
+- A finding's row is its claim, with file and line on the right. Severity, path, reviewers and session moved to its submenu.
+- 5 findings per section before "N more…" (was 8). The title shows `⟳` without a ticking time.
+- Refresh is gone: the item already updates every second.
+
 ### doctor
 
 A reviewer whose health isn't `ok` gets `▲`/`■` with its reason, not `✓`. Unapproved or stale Codex hooks and

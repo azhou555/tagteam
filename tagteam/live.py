@@ -529,46 +529,76 @@ def watch(once=False):
         time.sleep(1)
 
 
+TEXT = "#1D1D1F,#F2F2F2"                             # a row with no click and no color is disabled, even one with a submenu
+
+
 def _sb(text, **params):
     """One SwiftBar line; `|` in text would start the params, so swap it out."""
     text = text.replace("|", "¦")
     return text + (" | " + " ".join(f"{k}={v}" for k, v in params.items()) if params else "")
 
 
+def _cut(text, width):
+    """Free text on one line, at most `width` characters."""
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= width else text[:width - 1].rstrip() + "…"
+
+
+def _row(depth, text, **params):
+    """_sb for free text at a submenu depth; SwiftBar would read its own leading "-" as nesting or a separator."""
+    return _sb("--" * depth + ("\u200b" if text.startswith("-") else "") + text, **params)
+
+
+def _quote(text):
+    """Free text as a SwiftBar parameter value."""
+    return '"' + " ".join(str(text).split()).replace("\\", "/").replace('"', "'") + '"'
+
+
 def _dot(name):
     return f"{DOT} {name}"
 
 
-def _sb_agents(text, names, **params):
-    """_sb for a line whose `names` each follow a DOT, in order: every dot takes its agent's color."""
-    return _sb(text, **params, **{f"sfcolor{i}": AGENTS.get(n, BRAND)["hex"] for i, n in enumerate(names[:10], 1)})
+def _sb_icons(text, colors, **params):
+    """_sb for a line with SF Symbols in it: each takes the next of `colors`, and the text keeps its own."""
+    return _sb(text, **params, **{f"sfcolor{i}": c for i, c in enumerate(colors[:10], 1)})
+
+
+def _agent_colors(names):
+    return [AGENTS.get(n, BRAND)["hex"] for n in names]
+
+
+def _header(kind, text):
+    return _sb_icons(f":{CODE[kind]['sf']}: {text}", [CODE[kind]["hex"]], size=11, color="gray")
 
 
 def _finding_rows(f, label, depth):
-    """A finding's row and, one level down, the whole finding: location, claim, evidence, fix."""
-    sub = "--" * (depth + 1)
-    head = f"[{f.get('severity')}] {_loc(f)}: {f.get('claim')}"
-    rows = [_sb(("--" * depth) + (head[:100] + "…" if len(head) > 100 else head) + f"  ({label})",
-                color={"block": CODE["blocked"]["hex"], "advise": CODE["suggestions"]["hex"]}.get(f.get("gate"), "gray"))]
-    for name, text in (("Where", _loc(f)), ("Claim", f.get("claim")), ("Evidence", f.get("evidence")),
-                       ("Fix", f.get("suggested_fix")), ("Reviewers", ", ".join(f.get("reviewers") or []))):
-        for i, part in enumerate(textwrap.wrap(str(text or ""), 100)):
-            rows.append(_sb(sub + (f"{name}: " if i == 0 else "    ") + part, font="Menlo", size=12))
+    """A finding's row and, one level down, the whole finding."""
+    at, sub = _loc(f).rsplit("/", 1)[-1], depth + 1
+    at = at if len(at) <= 24 else "…" + at[-23:]                       # the line number is at the end
+    small = {"size": 11, "color": "gray"}
+    facts = (f.get("severity"), ", ".join(f.get("reviewers") or []), label)
+    rows = [_row(depth, _cut(f.get("claim"), 44), badge=_quote(at), color=TEXT), _row(sub, _loc(f), size=12, color=TEXT),
+            _row(sub, " · ".join(x for x in facts if x), **small)]
+    for name, text in (("", f.get("claim")), ("Evidence", f.get("evidence")), ("Fix", f.get("suggested_fix"))):
+        parts = textwrap.wrap(str(text or ""), 72)
+        if name and parts:
+            rows.append(_row(sub, name, **small))
+        rows += [_row(sub, x, size=12, color=TEXT) for x in parts]
     return rows
 
 
-def _section(title, found, depth=0, cap=8):
+def _section(kind, title, found, cap=5):
     """A section's rows: up to `cap` findings, the rest under a submenu."""
     if not found:
         return []
-    rows = [_sb(title, size=11, color="gray")]
+    rows = [_header(kind, title)]
     for label, f in found[:cap]:
-        rows += _finding_rows(f, label, depth)
+        rows += _finding_rows(f, label, 0)
     if found[cap:]:
-        rows.append(_sb(f"{len(found) - cap} more…"))
+        rows.append(_sb(f"{len(found) - cap} more…", color=TEXT))
         for label, f in found[cap:]:
-            rows += _finding_rows(f, label, depth + 1)
-    return rows
+            rows += _finding_rows(f, label, 1)
+    return rows + ["---"]
 
 
 def _minor_notes(now):
@@ -598,65 +628,78 @@ def _fix_action(label, run, p):
     return {}
 
 
+def _running_rows(r, now):
+    """A running review's row and, one level down, what it is and each reviewer's progress."""
+    run = CODE["running"]
+    names = [r["author"], *r["reviewers"]]
+    return [_sb_icons(f":{run['sf']}: {_dot(r['author'])} → {', '.join(map(_dot, r['reviewers']))}",
+                      [run["hex"], *_agent_colors(names)], badge=_quote(_dur(now - r["started"])), color=TEXT),
+            _sb(f"--{_doing(r)}", size=12, color=TEXT),
+            _sb(f"--{_progress(r, now)}", size=12, color=TEXT)]
+
+
+def _recent_row(r, now):
+    """A finished review in a few words; its full summary is the tooltip and a click opens its run folder."""
+    kind = KINDS[outcome(r)[0]]
+    who = f"{_dot(r['author'])} → {', '.join(_dot(reviewer_label(r, n)) for n in r['reviewers']) or '—'}"
+    words = (result(r) or f"{kind['icon']} {kind['label'].lower()}").split(" ", 1)[1]
+    return _sb_icons(f"--{_when(r['ts'], now)}  :{kind['sf']}:  {who}  {words}",
+                     [kind["hex"], *_agent_colors([r["author"], *r["reviewers"]])],
+                     tooltip=_quote(f"{summary(r)} · {_mode(r)}"), bash="/usr/bin/open",
+                     param1=f'"{state.path("runs", r["run_id"], "x").parent}"', terminal="false")
+
+
+def _stat_rows(today, week, now):
+    rows = [_sb(f"{_plural(len(today), 'review')} today", color=TEXT)]
+    for key, label in (("author", "by author"), ("reviewers", "by reviewer")):
+        if today:
+            rows.append(_sb_icons(f"--{label}: {_counts(today, key, _dot)}",
+                                  _agent_colors([k for k, _ in _tally(today, key)]), size=12, color=TEXT))
+    head, *by = week_lines(now, _dot)
+    return rows + (["-----"] if today else []) + [_sb(f"--{head}", size=12, color=TEXT)] + [
+        _sb_icons(f"--{t}", _agent_colors([k for k, _ in _tally(week, "reviewers")]), size=12, color=TEXT) for t in by]
+
+
 def render_swiftbar(now=None, recent=8):
-    """SwiftBar plugin output. Title: the worst problem, then the code state (`■ · ✗ 2`), or just the icon when
-    all is well. Dropdown: problems, open issues, running reviews, history."""
+    """SwiftBar plugin output. Title: the worst problem, then the code state (`■ ✗ 2`), or just the icon when all
+    is well. Dropdown: one short row per problem, open issue and running review; the rest is in submenus."""
     now = now or time.time()
     running = active(now)
     found = problems(now)
     issues = open_issues(now)
     blocking = [x for x in issues if x[1].get("gate", "block") == "block"]
+    advise = [x for x in issues if x[1].get("gate") == "advise"]
     worst = min((p.level for _, _, p in found), key=lambda lv: lv != "broken", default=None)
-    code = (f"{CODE['running']['icon']} {_dur(now - min(r['started'] for r in running))}" if running else
-            f"{CODE['blocked']['icon']} {len(blocking)}" if blocking else
+    code = (CODE["running"]["icon"] if running else f"{CODE['blocked']['icon']} {len(blocking)}" if blocking else
             f"{CODE['suggestions']['icon']} {len(issues)}" if issues else None)
-    title = " · ".join(x for x in (health.GLYPH.get(worst), code) if x)
-    tip = "; ".join([_problem_text(label, p) for label, _, p in found][:3]) or "all is well"
-    lines = [_sb(f":{BRAND['sf']}:" + (f" {title}" if title else ""), tooltip=f'"tagteam: {tip}"',
-                 sfcolor1=BRAND["hex"]), "---"]
+    title = " ".join(x for x in (health.GLYPH.get(worst), code) if x)
+    to_fix, suggested = f"{len(blocking)} to fix", _plural(len(advise), "suggestion")
+    tip = "; ".join([_problem_text(label, p) for label, _, p in found][:3] + [to_fix] * bool(blocking) +
+                    [suggested] * bool(advise)) or "all is well"
+    lines = [_sb_icons(f":{BRAND['sf']}:" + (f" {title}" if title else ""), [BRAND["hex"]],
+                       tooltip=_quote(f"tagteam: {tip}"), size=12, sfsize=11), "---"]
+    for label, r, p in found:
+        lines.append(_sb(_cut(health.line(p), 56), color=TAGTEAM[p.level]["hex"], tooltip=_quote(_problem_text(label, p)),
+                         **({"badge": _quote(label)} if label else {}), **_fix_action(label, r, p)))
     if found:
-        lines.append(_sb("Problems", size=11, color="gray"))
-        lines += [_sb(_problem_text(label, p), color=TAGTEAM[p.level]["hex"], **_fix_action(label, r, p))
-                  for label, r, p in found]
         lines.append("---")
-    sections = (_section("Open issues · Blocking", blocking) +
-                _section("Open issues · Not blocking", [x for x in issues if x[1].get("gate") == "advise"]) +
-                _section("Minor notes", _minor_notes(now)))
-    if sections:
-        lines += sections + ["---"]
+    lines += _section("blocked", to_fix, blocking) + _section("suggestions", suggested, advise)
+    for r in running:
+        lines += _running_rows(r, now)
     if running:
-        lines.append(_sb("Running", size=11, color="gray"))
-        for r in running:
-            lines.append(_sb_agents(f"{_doing(r)} · {_dot(r['author'])} → {', '.join(map(_dot, r['reviewers']))}",
-                                    [r["author"], *r["reviewers"]], color=KINDS["running"]["hex"]))
-            lines.append(_sb(f"    {_progress(r, now)}", font="Menlo", size=12))
         lines.append("---")
+    if notes := _minor_notes(now):
+        lines.append(_sb(_plural(len(notes), "minor note"), color=TEXT))
+        for label, f in notes:
+            lines += _finding_rows(f, label, 1)
     today, week = _today_and_week(now)
-    lines.append(_sb(f"Reviews today: {len(today)}", size=11, color="gray"))
-    if today:
-        for key, label in (("author", "by author"), ("reviewers", "by reviewer")):
-            lines.append(_sb_agents(f"{label}:  {_counts(today, key, _dot)}", [k for k, _ in _tally(today, key)],
-                                    font="Menlo", size=12))
-    head, *by = week_lines(now, _dot)
-    lines += [_sb(head, size=11, color="gray"),
-              *[_sb_agents(t, [k for k, _ in _tally(week, "reviewers")], font="Menlo", size=12) for t in by],
-              "---", _sb("Recent reviews (click to open the run)", size=11, color="gray")]
-    for r in week[-recent:][::-1]:
-        kind_r = outcome(r)[0]
-        run_dir = state.path("runs", r["run_id"], "x").parent
-        who = f"{_dot(r['author'])} → {', '.join(_dot(reviewer_label(r, n)) for n in r['reviewers']) or '—'}"
-        lines.append(_sb_agents(f"{_when(r['ts'], now):9}  {who}: {summary(r)} · {_mode(r)}",
-                                [r["author"], *r["reviewers"]],
-                                color=KINDS[kind_r]["hex"], bash="/usr/bin/open", param1=f'"{run_dir}"',
-                                terminal="false"))
-    if not week:
-        lines.append(_sb("none yet", color="gray"))
-    lines.append("---")
+    lines.append(_sb("Recent reviews", color=TEXT))
+    lines += [_recent_row(r, now) for r in week[-recent:][::-1]] or [_sb("--none yet")]
+    lines += [*_stat_rows(today, week, now), "---"]
     from . import install
     exe, *args = install.entry_argv()
     params = {f"param{i}": f'"{a}"' for i, a in enumerate([*args, "watch"], 1)}
-    lines.append(_sb("Open live view (tagteam watch)", bash=f'"{exe}"', **params, terminal="true"))
-    lines.append(_sb("Refresh", refresh="true"))
+    lines.append(_sb("Open live view", bash=f'"{exe}"', **params, terminal="true"))
     return "\n".join(lines)
 
 
