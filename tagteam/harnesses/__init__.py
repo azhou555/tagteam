@@ -4,7 +4,9 @@ import shutil
 from typing import Callable
 
 from . import agy, claude, codex, copilot, opencode
-from .base import Author, Reviewer
+from .base import TAG, Author, Reviewer
+
+MAIN = ("claude", "codex")                  # set up and shown by default; the others are optional
 
 
 @dataclasses.dataclass(frozen=True)
@@ -32,6 +34,20 @@ def get(name):
     if name not in ALL:
         raise ValueError(f"unknown agent {name}")
     return ALL[name]
+
+
+def has_hooks(name):
+    try:
+        return TAG in ALL[name].hooks_path().read_text(errors="ignore")
+    except OSError:
+        return False
+
+
+def in_use(cfg):
+    """The agents to show: the main ones, and each optional one that has tagteam's hooks or is a reviewer."""
+    revs = cfg["reviewers"]
+    return [n for n in ALL if n in MAIN or n in (revs.get("use") or []) or has_hooks(n)
+            or revs.get(n, {}).get("enabled") is True]             # an old config's reviewer, not yet confirmed
 
 
 def detected():

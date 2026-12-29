@@ -471,6 +471,49 @@ class Guided(unittest.TestCase):
         self.assert_nothing_written()
         self.assertIn("tagteam needs two agents", shown)
 
+    def guided(self, *args, found=tuple(harnesses.ALL), **kw):
+        """(exit code, output, agents offered as reviewers, agents wired) of a real `install.run`, prompts stubbed."""
+        out, wired = io.StringIO(), []
+        with mock.patch.object(harnesses, "detected", return_value=list(found)), contextlib.redirect_stdout(out), \
+                mock.patch.object(install, "check_agent", side_effect=lambda n: wired.append(n) or 0), \
+                mock.patch.object(install, "ask_consent", return_value=None) as ask, \
+                mock.patch("sys.stdin", io.StringIO("")):
+            rc = install.run(*args, dry_run=True, **kw)
+        return rc, out.getvalue(), ask.call_args.args[0] if ask.called else None, wired
+
+    def test_a_fresh_install_shows_only_the_main_agents(self):
+        rc, shown, offered, wired = self.guided(None, None, None, False)
+        self.assertEqual((rc, offered, wired), (0, ["claude", "codex"], ["claude", "codex"]))
+        self.assertIn("Also installed: copilot, agy, opencode. `tagteam install --all` offers them too.", shown)
+        self.assertNotIn("  agy ", shown)
+
+    def test_all_offers_and_wires_every_installed_agent(self):
+        rc, shown, offered, wired = self.guided(None, None, None, False, everything=True, found=("claude", "codex", "agy"))
+        self.assertEqual((rc, offered, wired), (0, ["claude", "codex", "agy"], ["claude", "codex", "agy"]))
+        self.assertNotIn("Also installed", shown)
+
+    def test_an_existing_setup_keeps_its_optional_agents(self):
+        path = harnesses.ALL["agy"].hooks_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"x": f": {harnesses.base.TAG}; tagteam hook agy turn-end"}))
+        self.addCleanup(path.unlink)
+        write_user_config('[reviewers]\nuse = ["codex", "copilot"]\n')
+        _, shown, offered, wired = self.guided(None, None, None, False)
+        self.assertEqual(offered, ["claude", "codex", "copilot", "agy"])
+        self.assertEqual(wired, ["claude", "codex", "agy"])          # copilot only reviews: no hooks it didn't have
+        self.assertIn("Also installed: opencode.", shown)
+
+    def test_naming_an_optional_agent_is_enough(self):
+        _, shown, _, wired = self.guided(None, ["codex", "agy"], ["claude", "copilot"], True)
+        self.assertEqual(wired, ["claude", "codex", "copilot"])
+        self.assertIn("reviewers.use = codex, agy", shown)
+        self.assertEqual(self.guided(["opencode"], ["codex"], None, True)[3], ["opencode"])
+
+    def test_one_main_agent_and_an_optional_one_points_to_all(self):
+        rc, shown, offered, _ = self.guided(None, None, None, False, found=("claude", "agy"))
+        self.assertEqual((rc, offered), (1, None))
+        self.assertIn("Run `tagteam install --all` to use the optional ones you have.", shown)
+
     def test_a_menu_bar_failure_keeps_the_hooks(self):
         with mock.patch.object(install, "install_swiftbar", side_effect=OSError("disk full")):
             rc, shown = self.run_install(yes=True)
@@ -488,7 +531,7 @@ class Guided(unittest.TestCase):
 
     def test_summary_says_whose_turns_are_reviewed(self):
         shown = self.run_install(dry_run=True)[1]
-        self.assertIn("authors.review stays claude, codex, copilot, agy, opencode", shown)
+        self.assertIn("authors.review stays claude, codex (and optional agents, once set up)", shown)
         same = install.summary({"files": {}, "routing": False, "menubar": "x"}, None, ["claude", "codex", "copilot", "agy", "opencode"])
         self.assertIn("authors.review stays", same)                  # --authors with the saved list changes nothing
 
@@ -709,7 +752,7 @@ class Consent(unittest.TestCase):
         with mock.patch.object(install, "run", return_value=0) as run, contextlib.redirect_stdout(io.StringIO()), \
                 mock.patch.object(harnesses, "detected", return_value=["claude", "codex"]), self.assertRaises(SystemExit):
             cli.main(["install", "--reviewers", "codex,copilot", "--authors", "claude", "--yes"])
-        run.assert_called_once_with(["claude", "codex"], ["codex", "copilot"], ["claude"], True, False, True)
+        run.assert_called_once_with(None, ["codex", "copilot"], ["claude"], True, False, True, False)
         with mock.patch.object(install, "run") as run, contextlib.redirect_stderr(io.StringIO()), \
                 self.assertRaises(SystemExit):
             cli.main(["install", "--reviewers", "kiro"])
@@ -720,6 +763,9 @@ class Consent(unittest.TestCase):
         with mock.patch.object(install, "run", return_value=0) as run, self.assertRaises(SystemExit):
             cli.main(["install", "--yes", "--no-menubar"])
         self.assertIs(run.call_args.args[5], False)
+        with mock.patch.object(install, "run", return_value=0) as run, self.assertRaises(SystemExit):
+            cli.main(["install", "--all"])
+        self.assertIs(run.call_args.args[6], True)
 
     def test_bare_command_and_help_say_what_tagteam_is(self):
         out = io.StringIO()

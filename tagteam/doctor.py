@@ -169,8 +169,11 @@ def run(probe, clear):
         if not p.what.startswith(("disabled", "paused")) or p.who not in harnesses.ALL:
             probs.setdefault(p.who, []).append(p)
     ok &= not health.needs_you()
+    shown = harnesses.in_use(cfg) if cfg else harnesses.ALL
     for name, h in harnesses.ALL.items():
         mine = [_problem(p, revs.get(name)) for p in probs.pop(name, [])]
+        if name not in shown and not mine:               # an optional agent nobody set up
+            continue
         if name not in found:
             print(f"{name:9}" + " · ".join(["not installed", *mine]))
             continue

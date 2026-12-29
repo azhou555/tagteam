@@ -11,8 +11,7 @@ work, but stay out of sight until you turn them on. No existing setup loses revi
 first. An optional agent is the second reviewer, only on changes that need two. `reviewers.use` order already gives
 this in `ordered` mode: main agents first, then optional ones.
 
-**When an optional agent is on.** It is in `reviewers.use`, or its tagteam hooks are installed and it is in
-`authors.review`. This uses what is already saved, so there is no new config key that could disagree with it.
+**When an optional agent is on.** It is in `reviewers.use`, or its tagteam hooks are installed. This uses what is already saved, so there is no new config key that could disagree with it.
 `authors.review` keeps all five as its default: hooks decide whose turns reach tagteam, and narrowing the default
 would silently stop reviews for people who already installed the others.
 
@@ -26,15 +25,15 @@ plans and designs ask for two, so today each of them ends with `▲ code/tests n
 - [x] Tests: both authors, ordered and quota mode, owed slots, paused and disabled reviewers unchanged
 
 ### Unit 2: optional agents out of sight
-- [ ] `harnesses`: mark `copilot`, `agy`, `opencode` optional; one helper returns the agents to show
-- [ ] `tagteam install`: list, pickers and hooks cover Claude Code, Codex and optional agents already on. One dim line
+- [x] `harnesses`: mark `copilot`, `agy`, `opencode` optional; one helper returns the agents to show
+- [x] `tagteam install`: list, pickers and hooks cover Claude Code, Codex and optional agents already on. One dim line
       names the rest and `tagteam install --all`, which offers every agent. `--agents`, `--reviewers` and `--authors`
       still accept any name
-- [ ] `tagteam install` lists main agents before optional ones, so the default order is main, then secondary
-- [ ] `tagteam install` with fewer than two agents to show, but an optional one installed: point to `--all`
-- [ ] `doctor` and `status`: skip optional agents that are off. A standing problem is always shown
-- [ ] README, `--help` text and the "Works with" line: the two main agents first, an "Optional agents" section after
-- [ ] Tests: fresh install, existing five-agent setup unchanged, `--all`, explicit names, no terminal
+- [x] `tagteam install` lists main agents before optional ones, so the default order is main, then secondary
+- [x] `tagteam install` with fewer than two agents to show, but an optional one installed: point to `--all`
+- [x] `doctor` and `status`: skip optional agents that are off. A standing problem is always shown
+- [x] README, `--help` text and the "Works with" line: the two main agents first, an "Optional agents" section after
+- [x] Tests: fresh install, existing five-agent setup unchanged, `--all`, explicit names, no terminal
 
 ### Unit 3: this Mac
 - [x] 2026-12-29: `reviewers.use = ["codex", "claude", "agy", "copilot"]` (user's choice; old file kept as

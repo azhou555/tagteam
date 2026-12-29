@@ -171,10 +171,11 @@ def reviewer_note(name, cfg):
     return " · ".join(bits + [SIGN_IN[harnesses.get(name).logged_in()]])
 
 
-def choose_reviewers(reviewers, yes):
+def choose_reviewers(reviewers, yes, shown=None):
     """The reviewer list to save as `reviewers.use`, or None to leave it as it is. Never derived from detection:
-    the list comes from --reviewers or an answer at the prompt, and --yes alone picks none."""
-    found = [n for n in harnesses.detected() if harnesses.get(n).reviewer]
+    the list comes from --reviewers or an answer at the prompt, and --yes alone picks none. `shown`: the agents to
+    offer (default: every installed one)."""
+    found = [n for n in (harnesses.detected() if shown is None else shown) if harnesses.get(n).reviewer]
     use = None
     if reviewers is None and not yes and found:
         cfg = config.load()
@@ -243,23 +244,22 @@ def _tilde(p):
     return "~" + p[len(str(H)):] if p.startswith(str(H) + os.sep) else p
 
 
-def _has_hooks(p):
-    try:
-        return base.TAG in p.read_text(errors="ignore")
-    except OSError:
-        return False
-
-
-def agent_lines(c=None):
-    c = c or live.Paint(False)
+def agent_lines(c, shown):
+    """One line per main agent and per optional one in `shown`, then the installed optional ones left out."""
+    found = harnesses.detected()
     for name, h in harnesses.ALL.items():
-        if not h.detect():
-            yield "  " + c.dim(f"{name:8}not installed")
+        if name not in shown and name not in harnesses.MAIN:
+            continue
+        if name not in found:
+            yield "  " + c.dim(f"{name:9}not installed")
             continue
         signed = h.logged_in()
         sign_in = c.fg(GOOD, SIGN_IN[signed]) if signed else c.dim(SIGN_IN[signed])
-        hooks = c.fg(GOOD, "tagteam hooks in place") if _has_hooks(h.hooks_path()) else c.dim("no tagteam hooks yet")
-        yield f"  {c.agent(name, f'{name:8}')}installed · {sign_in} · {hooks}"
+        hooks = c.fg(GOOD, "tagteam hooks in place") if harnesses.has_hooks(name) else c.dim("no tagteam hooks yet")
+        yield f"  {c.agent(name, f'{name:9}')}installed · {sign_in} · {hooks}"
+    hidden = [n for n in found if n not in shown]
+    if hidden:
+        yield "  " + c.dim(f"Also installed: {', '.join(hidden)}. `tagteam install --all` offers them too.")
 
 
 def plan(agents, menubar=True):
@@ -328,11 +328,14 @@ def summary(p, reviewers, authors, c=None):
                     if reviewers is not None and reviewers != current
                     else c.dim("reviewers.use stays ") + _names(current, c) if current
                     else c.fg(ATTENTION, "reviewers.use not set: nothing is reviewed until you pick reviewers"))
-    current = config.load()["authors"]["review"]
+    cfg = config.load()
+    current = cfg["authors"]["review"]
+    known = [n for n in current if n in harnesses.in_use(cfg) or n in p["files"]]
     settings.append(c.fg(CHANGE, "authors.review = ")
                     + (_names(authors, c) or c.fg(ATTENTION, "(none): nothing is reviewed"))
                     if authors is not None and authors != current
-                    else c.dim("authors.review stays ") + (_names(current, c) or c.fg(ATTENTION, "(none)")))
+                    else c.dim("authors.review stays ") + (_names(known, c) or c.fg(ATTENTION, "(none)"))
+                    + (c.dim(" (and optional agents, once set up)") if len(known) < len(current) else ""))
     rows += [(_tilde(state.HOME / "config.toml") if i == 0 else "", s) for i, s in enumerate(settings)]
     rows.append(("menu bar", change(p["menubar"] or "skipped (--no-menubar): SwiftBar and the launcher are left "
                                                     "as they are")))
@@ -405,20 +408,26 @@ def next_steps(p):
     doctor.run(False, False)
 
 
-def run(agents, reviewers, authors, yes, dry_run, menubar=True):
+def run(agents, reviewers, authors, yes, dry_run, menubar=True, everything=False):
     """`tagteam install`: say what tagteam is, choose reviewers, show the plan, confirm, apply, say what's next.
-    Nothing is written before the confirm. Returns the exit code."""
+    Nothing is written before the confirm. `agents` None wires the main agents and any optional one already wired
+    or named in `authors`; `everything` (--all) offers and wires every installed agent. Returns the exit code."""
     c = _paint()
-    print(intro(c))
-    print("\n".join(agent_lines(c)) + "\n")
     found = harnesses.detected()
-    if len(found) < 2:
+    named = {*(agents or ()), *(reviewers or ()), *(authors or ())}
+    shown = found if everything else [n for n in found if n in named or n in harnesses.in_use(config.load())]
+    if agents is None:
+        agents = [n for n in shown if everything or n in harnesses.MAIN or n in (authors or ()) or harnesses.has_hooks(n)]
+    print(intro(c))
+    print("\n".join(agent_lines(c, shown)) + "\n")
+    if len(shown) < 2:
         print(c.fg(ERROR, "tagteam needs two agents: one writes, a different one reviews.")
-              + f" Installed: {_names(found, c) or 'none'}.\n"
-              f"Install and sign in to another of {_names(harnesses.ALL, c)}, then run `tagteam install` again.")
+              + (" Run `tagteam install --all` to use the optional ones you have." if len(found) > 1 else
+                 f" Installed: {_names(found, c) or 'none'}.\nInstall and sign in to "
+                 f"{' or '.join(c.agent(n) for n in harnesses.MAIN if n not in found)}, then run `tagteam install` again."))
         return 1
     try:
-        use = choose_reviewers(reviewers, yes)
+        use = choose_reviewers(reviewers, yes, shown)
         authors = choose_authors(authors, yes, agents)
         p = plan(agents, menubar)
         print(summary(p, use, authors, c))
