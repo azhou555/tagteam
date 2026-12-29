@@ -514,6 +514,22 @@ class Guided(unittest.TestCase):
         self.assertEqual((rc, offered), (1, None))
         self.assertIn("Run `tagteam install --all` to use the optional ones you have.", shown)
 
+    def test_optional_reviewers_alone_with_no_author_to_wire_point_to_all(self):
+        write_user_config('[reviewers]\nuse = ["agy", "copilot"]\n')
+        rc, shown, offered, wired = self.guided(None, None, None, True, found=("copilot", "agy"))
+        self.assertEqual((rc, offered, wired), (1, None, []))
+        self.assertIn("Run `tagteam install --all`", shown)
+        for how in ({"everything": True}, {"agents": ["agy"]}):
+            rc, _, _, wired = self.guided(how.pop("agents", None), None, None, True, found=("copilot", "agy"), **how)
+            self.assertEqual((rc, bool(wired)), (0, True))
+
+    def test_a_saved_reviewer_list_overrides_an_old_enabled_flag(self):
+        old = "[agents.agy]\nenabled = true\n"
+        for text, want in ((old, True), ('[reviewers]\nuse = ["codex"]\n' + old, False),
+                           ("[reviewers]\nuse = []\n" + old, False)):
+            write_user_config(text)
+            self.assertEqual("agy" in harnesses.in_use(config.load()), want, text)
+
     def test_a_menu_bar_failure_keeps_the_hooks(self):
         with mock.patch.object(install, "install_swiftbar", side_effect=OSError("disk full")):
             rc, shown = self.run_install(yes=True)

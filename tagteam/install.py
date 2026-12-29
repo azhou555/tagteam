@@ -420,7 +420,7 @@ def run(agents, reviewers, authors, yes, dry_run, menubar=True, everything=False
         agents = [n for n in shown if everything or n in harnesses.MAIN or n in (authors or ()) or harnesses.has_hooks(n)]
     print(intro(c))
     print("\n".join(agent_lines(c, shown)) + "\n")
-    if len(shown) < 2:
+    if len(shown) < 2 or not agents:                      # no agents: only optional reviewers, no author to wire
         print(c.fg(ERROR, "tagteam needs two agents: one writes, a different one reviews.")
               + (" Run `tagteam install --all` to use the optional ones you have." if len(found) > 1 else
                  f" Installed: {_names(found, c) or 'none'}.\nInstall and sign in to "
