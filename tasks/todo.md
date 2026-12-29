@@ -2,6 +2,49 @@
 
 **Priority (2026-11-26):** Claude Code and Codex first, agy second. Items only for other harnesses (Copilot, OpenCode, Cursor, Kiro, Pi) are on hold unless asked for.
 
+## Claude Code and Codex first, other agents optional (plan, 2026-12-29): awaiting go-ahead
+
+**Goal.** Claude Code and Codex are what tagteam sets up and shows. Copilot, Antigravity (`agy`) and OpenCode still
+work, but stay out of sight until you turn them on. No existing setup loses reviews by upgrading.
+
+**Shape to keep (user, 2026-12-29): a main reviewer, then a secondary.** Claude Code and Codex review each other
+first. An optional agent is the second reviewer, only on changes that need two. `reviewers.use` order already gives
+this in `ordered` mode: main agents first, then optional ones.
+
+**When an optional agent is on.** It is in `reviewers.use`, or its tagteam hooks are installed and it is in
+`authors.review`. This uses what is already saved, so there is no new config key that could disagree with it.
+`authors.review` keeps all five as its default: hooks decide whose turns reach tagteam, and narrowing the default
+would silently stop reviews for people who already installed the others.
+
+### Unit 1: one reviewer covers both checks when it is the only one
+An agent never reviews its own work, so a two-agent setup has one possible reviewer. Large and high-risk changes,
+plans and designs ask for two, so today each of them ends with `▲ code/tests not reviewed: no eligible reviewer`
+(confirmed by running `router.route` with `use = ["codex", "claude"]`). This has to land first.
+- [x] `router._assign`: when fewer reviewers are listed and installed (author aside) than the change asks for, give the
+      extra checks to the ones there are. A paused or disabled reviewer still leaves a reported gap, as today
+- [x] `runner.build_prompt`: two checks on the same files print the diff once, so the diff budget isn't halved
+- [x] Tests: both authors, ordered and quota mode, owed slots, paused and disabled reviewers unchanged
+
+### Unit 2: optional agents out of sight
+- [ ] `harnesses`: mark `copilot`, `agy`, `opencode` optional; one helper returns the agents to show
+- [ ] `tagteam install`: list, pickers and hooks cover Claude Code, Codex and optional agents already on. One dim line
+      names the rest and `tagteam install --all`, which offers every agent. `--agents`, `--reviewers` and `--authors`
+      still accept any name
+- [ ] `tagteam install` lists main agents before optional ones, so the default order is main, then secondary
+- [ ] `tagteam install` with fewer than two agents to show, but an optional one installed: point to `--all`
+- [ ] `doctor` and `status`: skip optional agents that are off. A standing problem is always shown
+- [ ] README, `--help` text and the "Works with" line: the two main agents first, an "Optional agents" section after
+- [ ] Tests: fresh install, existing five-agent setup unchanged, `--all`, explicit names, no terminal
+
+### Unit 3: this Mac
+- [x] 2026-12-29: `reviewers.use = ["codex", "claude", "agy", "copilot"]` (user's choice; old file kept as
+      `config.toml.bak-20261229`). Claude and Codex review each other first, `agy` is second when a change needs two,
+      and Copilot is only reached when one of those can't review
+- [ ] After units 1 and 2: reinstall, then `tagteam doctor` and one real review from each main agent
+
+**Not in this plan.** Removing any agent's code, the Copilot model setting, quota routing weights.
+**Order.** PR #25 (menu bar) first, then units 1 and 2 as separate PRs. Both #25 and unit 2 edit `README.md`.
+
 ## Attribution redesign (2026-11-20) — awaiting go-ahead
 Spec: `docs/attribution-redesign.md`. Each phase ships alone and ends verifiable.
 

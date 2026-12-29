@@ -3,6 +3,8 @@
 `ordered` mode takes the first N available from the list; `quota` mode scores the listed agents by headroom
 (reviewer-tier first, primaries only as overflow). Both go through `candidates`, the one place the list applies.
 """
+import itertools
+
 from . import harnesses, health, limits, quota
 
 LENSES = {
@@ -97,21 +99,25 @@ def route(author, groups, cfg, headroom, load, held=()):
     return plan, None if plan else unfilled(author, cfg, headroom)
 
 
-def _assign(groups, cfg, pick, held):
-    plan = {}
+def _assign(author, groups, cfg, pick, held):
+    """Give each lens a reviewer. A pool shorter than the lenses takes several each when it is every reviewer there
+    could be; when one is only out for now (paused, disabled, over quota), its lens stays open and is reported."""
+    plan, have = {}, harnesses.detected()
+    could = {a for a in cfg["reviewers"]["use"] if a != author and a in have}
     for kind in ("plan", "design", "code"):
         arts = groups.get(kind)
         if arts:
             n = needed(kind, arts, cfg["review"], held)
             lenses = sorted(LENSES[kind][:n], key=lambda lens: [kind, lens] not in [list(h) for h in held])  # owed first
-            for lens, a in zip(lenses, pick(kind, n)):  # a short pool fills the gap
+            picked = pick(kind, n)
+            for lens, a in zip(lenses, itertools.cycle(picked) if set(picked) == could else picked):
                 plan.setdefault(a, []).append({"kind": kind, "lens": lens, "artifacts": arts})
     return plan
 
 
 def _ordered(author, groups, cfg, headroom, load, held):
     pool = sorted((a for a in candidates(author, cfg) if not quota.cooling(a)), key=health.is_demoted)  # stable
-    return _assign(groups, cfg, lambda kind, n: pool[:n], held)
+    return _assign(author, groups, cfg, lambda kind, n: pool[:n], held)
 
 
 def _quota(author, groups, cfg, headroom, load, held):
@@ -140,4 +146,4 @@ def _quota(author, groups, cfg, headroom, load, held):
         for a in picked:
             load[a] = load.get(a, 0) + 1
         return picked
-    return _assign(groups, cfg, pick, held)
+    return _assign(author, groups, cfg, pick, held)
