@@ -6,7 +6,7 @@ from unittest import mock
 
 from tests.helpers import (ALL_AGENTS, CFG, FULL, HookRig, art, clear_user_config, state, use_toml,  # isort: skip
                            write_user_config)
-from tagteam import core, harnesses, health, live, quota, router, runner  # noqa: E402
+from tagteam import core, harnesses, health, limits, live, quota, router, runner  # noqa: E402
 
 NOTICE_NONE = "[tagteam] ■ not reviewed: no reviewers configured → tagteam install"
 NOTICE_UNAVAILABLE = "[tagteam] ■ not reviewed: no eligible reviewer"
@@ -124,6 +124,35 @@ class Routing(unittest.TestCase):
         for low in ({**FULL, "codex": 0.3}, {k: v for k, v in FULL.items() if k != "codex"}):  # below floor, unknown
             self.assertEqual(router.fallback("claude", cfg, {"copilot"}, low), "agy")
             self.assertIsNone(router.fallback("claude", cfg, {"copilot", "agy"}, low))
+
+    def test_a_lone_reviewer_takes_every_check(self):
+        groups = {"code": [art("a.py", 200)]}
+        both = ["correctness", "tests"]
+        for mode in ("ordered", "quota"):
+            for author, other in (("claude", "codex"), ("codex", "claude")):
+                plan, reason = router.route(author, groups, cfg_with(["codex", "claude"], mode), FULL, {})
+                self.assertEqual(({r: [t["lens"] for t in ts] for r, ts in plan.items()}, reason), ({other: both}, None))
+            plan, _ = router.route("claude", groups, cfg_with(["codex", "claude"], mode), FULL, {}, [("code", "tests")])
+            self.assertEqual([t["lens"] for t in plan["codex"]], ["tests", "correctness"])        # owed first
+        with mock.patch.object(harnesses, "detected", return_value=["claude", "codex"]):          # agy listed, not here
+            plan, _ = router.route("claude", groups, cfg_with(["codex", "agy"]), FULL, {})
+        self.assertEqual([t["lens"] for t in plan["codex"]], both)
+
+    def test_two_reviewers_share_three_checks(self):
+        plan, _ = router.route("claude", {"code": [art("a.py", 200)]}, cfg_with(["codex", "agy"], large=3), FULL, {})
+        self.assertEqual({r: [t["lens"] for t in ts] for r, ts in plan.items()},
+                         {"codex": ["correctness", "design"], "agy": ["tests"]})
+
+    def test_a_reviewer_out_for_now_still_leaves_its_check_open(self):
+        groups, cfg = {"code": [art("a.py", 200)]}, cfg_with(["codex", "agy"])
+        for out in (mock.patch.object(quota, "cooling", side_effect=lambda a, now=None: a == "agy"),
+                    mock.patch.object(limits, "disabled", return_value={"agy": {}})):
+            with out:
+                plan, _ = router.route("claude", groups, cfg, FULL, {})
+            self.assertEqual({r: [t["lens"] for t in ts] for r, ts in plan.items()}, {"codex": ["correctness"]})
+        cfg = cfg_with(["agy", "codex"], "quota")                                     # below its reserve floor
+        plan, _ = router.route("claude", groups, cfg, {**FULL, "codex": 0.3}, {})
+        self.assertEqual({r: [t["lens"] for t in ts] for r, ts in plan.items()}, {"agy": ["correctness"]})
 
     def test_undetected_listed_agent_is_unavailable(self):
         with mock.patch.object(harnesses, "detected", return_value=["claude"]):

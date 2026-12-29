@@ -20,10 +20,10 @@ would silently stop reviews for people who already installed the others.
 An agent never reviews its own work, so a two-agent setup has one possible reviewer. Large and high-risk changes,
 plans and designs ask for two, so today each of them ends with `▲ code/tests not reviewed: no eligible reviewer`
 (confirmed by running `router.route` with `use = ["codex", "claude"]`). This has to land first.
-- [ ] `router._assign`: when fewer reviewers are listed and installed (author aside) than the change asks for, give the
+- [x] `router._assign`: when fewer reviewers are listed and installed (author aside) than the change asks for, give the
       extra checks to the ones there are. A paused or disabled reviewer still leaves a reported gap, as today
-- [ ] `runner.build_prompt`: two checks on the same files print the diff once, so the diff budget isn't halved
-- [ ] Tests: both authors, ordered and quota mode, owed slots, paused and disabled reviewers unchanged
+- [x] `runner.build_prompt`: two checks on the same files print the diff once, so the diff budget isn't halved
+- [x] Tests: both authors, ordered and quota mode, owed slots, paused and disabled reviewers unchanged
 
 ### Unit 2: optional agents out of sight
 - [ ] `harnesses`: mark `copilot`, `agy`, `opencode` optional; one helper returns the agents to show

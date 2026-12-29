@@ -123,13 +123,28 @@ class Recorded(HookRig, unittest.TestCase):
         self.unrig()
 
     def test_a_routing_gap_is_recorded_and_named(self):
-        self.rig(use_toml(["copilot"]))
+        self.rig(use_toml(["copilot", "agy"]))
+        quota.cooldown("agy", 15)
+        self.assertEqual(lines(self.large_change()), ["▲ code/tests not reviewed: no eligible reviewer (agy paused)"])
+
+    def test_a_lone_reviewer_covers_a_large_change(self):
+        self.rig(use_toml(["claude", "codex"]))
+        last = self.large_change()
+        self.assertEqual([(a["lens"], a["reviewer"], a["outcome"]) for a in last["assignments"]],
+                         [("correctness", "codex", "ok"), ("tests", "codex", "ok")])
+        self.assertEqual((last["reviewers"], lines(last)), (["codex"], []))
+        self.assertEqual(len(self.calls), 1)                                      # one run, both checks
+        prompt = self.calls[0]["codex"]
+        self.assertIn("Your lens: CORRECTNESS", prompt)
+        self.assertIn("Your lens: TESTS & EDGE CASES", prompt)
+        self.assertEqual(prompt.count("### feature.py"), 1)                       # its diff is sent once
+
+    def large_change(self):
         self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="add feature"))
         pathlib.Path(self.repo, "feature.py").write_text("a = 1\n" * 200)       # large: two slots
         with mock.patch.object(runner, "run_all", self.fake_run_all({})):
             self.run_hook("claude", "x", self.claude("Stop", stop_hook_active=False))
-        last = state.read_jsonl(state.path("runs.jsonl"))[-1]
-        self.assertEqual(lines(last), ["▲ code/tests not reviewed: no eligible reviewer"])
+        return state.read_jsonl(state.path("runs.jsonl"))[-1]
 
     def test_a_fallback_that_covered_a_failed_reviewer_leaves_no_problem(self):
         self.rig(use_toml(["agy", "copilot"]))

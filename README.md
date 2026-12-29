@@ -198,7 +198,8 @@ Coverage is judged per slot, an artifact kind and a lens (`code/correctness`, `c
 `design/design`, ...), out of the reviewer count `review.per_change` asks for. A reviewer that failed but whose
 work a fallback finished is no problem. A reviewer that failed leaves its slot owed: the review point stays
 put, and the next Stop routes that slot again, even when nothing changed since. A slot no listed reviewer
-could take (`▲ code/tests not reviewed: no eligible reviewer`) is not retried. A verdict closes a finding
+could take (`▲ code/tests not reviewed: no eligible reviewer (agy paused)`) is not retried. When you list fewer
+reviewers than a change asks for, as with only Claude Code and Codex, the ones you have take the extra checks. A verdict closes a finding
 only when it covered one of the finding's slots on the finding's file. A finding on a file the review didn't
 look at stays open, and a blocker nobody re-checked still blocks the fix round when another reviewer did return
 a verdict. When no reviewer returns one, the hook fails open as everywhere else (`■ not reviewed │ ✗ 1 open`):

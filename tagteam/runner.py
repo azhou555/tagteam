@@ -57,11 +57,14 @@ def build_prompt(reviewer, author, repo, intent, tasks, max_chars, prior=None, a
                      "these git refs (already done: commits, history rewrites, and pushes, which show up as "
                      "refs/remotes/* moves). Don't report as missing work that this already shows.\n"
                      + "\n".join(f"- {line}" for line in git_activity)[:4000])
-    n_arts = sum(len(t["artifacts"]) for t in tasks) or 1
-    budget = max_chars // n_arts
+    by_kind = {}                                     # several lenses on one kind share its files: send each diff once
     for t in tasks:
-        parts.append(f"\n## Review task: {t['kind']}\n{RUBRICS['kind'][t['kind']]}\n{RUBRICS['lens'][t['lens']]}")
-        for a in t["artifacts"]:
+        by_kind.setdefault(t["kind"], (t["artifacts"], []))[1].append(RUBRICS["lens"][t["lens"]])
+    n_arts = sum(len(arts) for arts, _ in by_kind.values()) or 1
+    budget = max_chars // n_arts
+    for kind, (arts, lenses) in by_kind.items():
+        parts.append("\n".join([f"\n## Review task: {kind}", RUBRICS["kind"][kind], *lenses]))
+        for a in arts:
             shown = _tilde(a["path"])
             d = a["diff"].replace(a["path"], shown)
             if len(d) > budget:

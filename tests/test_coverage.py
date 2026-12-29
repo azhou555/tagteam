@@ -82,8 +82,9 @@ class Coverage(HookRig, unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
         self.assertIn("design", self.calls[-1]["agy"])
 
-    def test_one_reviewer_for_a_two_slot_tier_leaves_tests_uncovered_and_uncached(self):
-        self.rig(use_toml(["copilot"]))
+    def test_a_paused_second_reviewer_leaves_tests_uncovered_and_uncached(self):
+        self.rig(use_toml(["copilot", "agy"]))
+        quota.cooldown("agy", 15)
         self.start()
         pathlib.Path(self.repo, "feature.py").write_text("a = 1\n" * 200)       # large: two slots
         self.stop()
