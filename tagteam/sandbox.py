@@ -222,13 +222,21 @@ def _config(path):
 
 def _git_files(repo):
     """The shared git dir's config entries and hook digests: what a sandboxed `git config` or hook install
-    changes. Returns ({config entry or hook path: digest-or-True}, branch tracking entries)."""
+    changes. Returns ({config entry or hook path: digest-or-True}, branch tracking entries, whether every hook could
+    be read)."""
     common = _common_dir(repo)
     risky, tracking = _config(os.path.join(common, "config"))
     out = dict.fromkeys(risky, True)
-    for root, _, files in os.walk(os.path.join(common, "hooks")):
-        out.update({os.path.join(root, f): changes.file_digest(os.path.join(root, f)) for f in files})
-    return out, tracking
+    unread = []
+    for root, _, files in os.walk(os.path.join(common, "hooks"), onerror=unread.append):
+        for p in (os.path.join(root, f) for f in files):
+            out[p] = changes.file_digest(p)
+            if out[p] is None and os.path.exists(p):
+                unread.append(p)
+    unread = [e for e in unread if not isinstance(e, FileNotFoundError)]         # no hooks dir: nothing to read
+    if unread:
+        state.log("git hooks not fully read", repo=repo, unread=[str(e) for e in unread[:5]])
+    return out, tracking, not unread
 
 
 def _delta(old, new):
@@ -264,7 +272,7 @@ class Watch:
     git: shared config entries (`+key=value` / `-key=value`) and hook paths that changed (a security signal),
     outside: touched outside-repo files that changed, repo: {tree: [paths], refs: [names], config: [branch.*
     entries]} for the real working tree, non-remote refs and branch tracking (maybe the user's own doing).
-    `unchecked` is True once git failed a check: an empty report then proves nothing."""
+    `unchecked` is True once a check failed or couldn't read everything: an empty report then proves nothing."""
 
     def __init__(self, repo, tree, outside_paths=()):
         self.repo, self.tree = repo, tree
@@ -273,7 +281,8 @@ class Watch:
         self.unchecked = False
         if repo:
             try:
-                (self.git, self.tracking), self.refs = _git_files(repo), _refs(repo)
+                (self.git, self.tracking, read_all), self.refs = _git_files(repo), _refs(repo)
+                self.unchecked = not read_all
             except (RuntimeError, OSError) as e:
                 self.unchecked = True
                 state.log("git state not watched", repo=repo, error=repr(e))
@@ -285,7 +294,8 @@ class Watch:
             return out
         try:
             if self.git is not None:
-                now, tracking = _git_files(self.repo)
+                now, tracking, read_all = _git_files(self.repo)
+                self.unchecked |= not read_all
                 out["git"] = _delta(self.git, now)
                 out["repo"]["config"] = _delta(dict.fromkeys(self.tracking, True), dict.fromkeys(tracking, True))
                 refs = _refs(self.repo)

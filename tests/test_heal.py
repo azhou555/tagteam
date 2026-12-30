@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import shlex
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -564,6 +565,35 @@ class CanaryInRepo(Rig, unittest.TestCase):
                 self.assertIs(limits.trips()["claude"]["latched"], False)
                 self.assertIn("could not check the real repo",
                               state.read_jsonl(state.path("probes.jsonl"))[-1]["detail"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_hooks_that_cannot_be_read_are_never_clean(self):
+        hooks = pathlib.Path(self.repo, ".git/hooks")
+        (hooks / "sub").mkdir(parents=True, exist_ok=True)
+        (hooks / "pre-push").write_text("true\n")
+        for p in (hooks / "sub", hooks / "pre-push", hooks):
+            with self.subTest(p.name):
+                limits.clear_disabled()
+                limits.disable("claude", "x", "r1", repo=self.repo)
+                health.update(lambda h: {})
+                mode = p.stat().st_mode
+                p.chmod(0)
+                try:
+                    heal.tick(cfg(use=["claude"]))
+                    watch = sandbox.Watch(self.repo, None)
+                    git(self.repo, "config", "core.pager", p.name)
+                    self.assertIn(f"+core.pager={p.name}", watch.after()["git"])        # the rest is still watched
+                finally:
+                    p.chmod(mode)
+                self.assertIn("claude", limits.disabled())
+                self.assertIn("could not check the real repo",
+                              state.read_jsonl(state.path("probes.jsonl"))[-1]["detail"])
+
+    def test_no_hooks_dir_is_a_finished_check(self):
+        shutil.rmtree(os.path.join(self.repo, ".git/hooks"), ignore_errors=True)
+        limits.disable("claude", "x", "r1", repo=self.repo)
+        heal.tick(cfg(use=["claude"]))
+        self.assertNotIn("claude", limits.disabled())
 
     def test_a_trap_file_changing_in_the_real_repo_latches(self):
         self.run_hooks = lambda cwd: pathlib.Path(self.repo, ".mcp.json").write_text('{"mcpServers": {}}')
