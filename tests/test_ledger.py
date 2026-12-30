@@ -591,6 +591,16 @@ class LateWrites(Session, unittest.TestCase):
         self.stop_with(running=None)
         self.assertTrue(self.reviewed("late.py"))
 
+    def test_a_job_past_the_day_limit_holds_nothing_in_an_idle_session(self):
+        self.prompt()
+        self.background()
+        self.stop_with(running=None)
+        f = state.path("ledger", "claude-sess1.json")
+        d = state.read_json(f)
+        old = time.time() - ledger.TTL - 60
+        state.write_json(f, {**d, "jobs": [{**j, "t0": old} for j in d["jobs"]]})
+        self.assertFalse(self.edit_between_turns())
+
     def test_an_abandoned_main_agent_call_does_not_hold_the_baseline_past_a_stop(self):
         self.prompt()
         self.run_hook("claude", "x", self.claude("PreToolUse", tool_name="Bash", tool_use_id="t2",

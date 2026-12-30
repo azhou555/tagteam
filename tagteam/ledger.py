@@ -246,9 +246,10 @@ def unreviewed(ev, repo, since):
     one still open, or a background job, until a review point passes its end. A main-agent call open since before the
     review point was abandoned: the agent can't stop with one running."""
     d, calls = _window(ev, since)
+    cutoff = time.time() - TTL                       # an idle session's ledger isn't pruned until its next write
     maybe = [c for c in calls if c["kind"] == "skipped"] + [
         x for x in [*d.get("jobs", []), *d.get("pending", {}).values()]
-        if x.get("ended", since) >= since and (x["agent_id"] or x.get("task") or x["t0"] >= since)]
+        if x["t0"] >= cutoff and x.get("ended", since) >= since and (x["agent_id"] or x.get("task") or x["t0"] >= since)]
     return any(changes.in_repo(p, repo) for c in calls for p in c["deltas"]) or any(
         x["repo"] and changes.in_repo(x["repo"], repo) for x in maybe)
 
