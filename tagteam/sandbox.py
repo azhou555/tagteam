@@ -210,6 +210,9 @@ def _common_dir(repo):
     return common if os.path.isabs(common) else os.path.join(repo, common)
 
 
+UNCHECKABLE = (RuntimeError, OSError, UnicodeDecodeError)    # git failed, or printed what isn't UTF-8
+
+
 class Shared(typing.NamedTuple):
     """The shared git dir as one scan saw it: what a sandboxed `git config` or hook install changes."""
     config: set | None          # `key=value` entries that could run code or redirect git; None: git couldn't parse them
@@ -222,12 +225,16 @@ class Shared(typing.NamedTuple):
 def _shared(repo):
     common = _common_dir(repo)
     path, hooks_dir = os.path.join(common, "config"), os.path.join(common, "hooks")
-    exists = os.path.lexists(path)
+    exists = True
     try:                                             # git fails on a missing file; it is just an empty config
+        try:
+            os.lstat(path)                           # not lexists(): it calls a failed lookup a missing file
+        except FileNotFoundError:
+            exists = False
         lines = changes.git(common, "config", "--file", path, "--list").splitlines() if exists else []
         tracking = {l for l in lines if l.startswith("branch.")}
         config = set(lines) - tracking
-    except (RuntimeError, OSError):
+    except UNCHECKABLE:
         config, tracking = None, set()
     hooks, unread = {}, []
 
@@ -305,7 +312,7 @@ class Watch:
         if repo:
             try:
                 self.git, self.refs = _shared(repo), _refs(repo)
-            except (RuntimeError, OSError) as e:
+            except UNCHECKABLE as e:
                 self.unchecked = True
                 state.log("git state not watched", repo=repo, error=repr(e))
 
@@ -324,7 +331,7 @@ class Watch:
                 head = changes.snapshot(self.repo)
                 if head != self.tree:
                     out["repo"]["tree"] = changes.git(self.repo, "diff", "--name-only", self.tree, head).split()
-        except (RuntimeError, OSError) as e:
+        except UNCHECKABLE as e:
             self.unchecked = True
             state.log("real repo not re-checked", repo=self.repo, error=repr(e))
         return out

@@ -1,6 +1,7 @@
 import contextlib
 import dataclasses
 import datetime
+import errno
 import io
 import json
 import os
@@ -691,6 +692,41 @@ class CanaryInRepo(Rig, unittest.TestCase):
         path.write_text(text)
         for scans in ((there, gone), (gone, there)):
             self.assertEqual(sandbox._shared_delta(*scans), (["(git config changed)"], [], True))
+
+    def test_a_config_that_is_not_utf8_is_judged_by_its_bytes(self):
+        path = pathlib.Path(self.repo, ".git/config")
+        path.write_bytes(path.read_bytes() + b"[user]\n\tnick = Jos\xe9\n")
+        self.assertIn(b"nick=Jos\xe9", subprocess.run(["git", "-C", self.repo, "config", "--list"],
+                                                      capture_output=True, check=True).stdout)
+        watch = sandbox.Watch(self.repo, None)
+        self.assertEqual(watch.after()["git"], [])
+        self.assertFalse(watch.unchecked)
+        path.write_bytes(path.read_bytes() + b"[core]\n\tpager = x\n")
+        self.assertEqual(watch.after()["git"], ["(git config changed)"])
+
+    def test_a_config_that_cannot_be_examined_is_not_a_deleted_one(self):
+        path, real = os.path.join(sandbox._common_dir(self.repo), "config"), os.lstat
+        before = sandbox._shared(self.repo)
+
+        def failing(p, *args, **kw):
+            if os.fspath(p) == path:
+                raise OSError(errno.EIO, "I/O error", p)
+            return real(p, *args, **kw)
+        for readable in (True, False):                   # only the lookup failed, or the file can't be read either
+            digest = changes.file_digest if readable else lambda p: None
+            with self.subTest(readable=readable), mock.patch.object(changes, "file_digest", digest):
+                with mock.patch("os.lstat", failing):
+                    now = sandbox._shared(self.repo)
+                for scans in ((before, now), (now, before)):
+                    self.assertEqual(sandbox._shared_delta(*scans), ([], [], readable))
+
+    def test_refs_that_are_not_utf8_leave_the_repo_unchecked(self):
+        head = git(self.repo, "rev-parse", "HEAD").strip()
+        with open(os.path.join(self.repo, ".git/packed-refs"), "wb") as f:
+            f.write(f"{head} refs/heads/Jos".encode() + b"\xe9\n")
+        watch = sandbox.Watch(self.repo, None)
+        watch.after()
+        self.assertTrue(watch.unchecked)
 
     def test_no_hooks_dir_is_a_finished_check(self):
         shutil.rmtree(os.path.join(self.repo, ".git/hooks"), ignore_errors=True)
