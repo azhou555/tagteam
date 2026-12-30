@@ -254,7 +254,8 @@ def _shared_delta(old, new):
     unread = {*old.unread, *new.unread}
     hooks = _delta(*({k: v for k, v in m.items() if not any(k == u or k.startswith(u + os.sep) for u in unread)}
                      for m in (old.hooks, new.hooks)))
-    if old.config is not None and new.config is not None:
+    appeared = (old.digest == "") != (new.digest == "")      # even an empty file: only a write makes or removes it
+    if old.config is not None and new.config is not None and (old.config != new.config or not appeared):
         entries = lambda name: _delta(*(dict.fromkeys(getattr(x, name), True) for x in (old, new)))
         return entries("config") + hooks, entries("tracking"), not unread
     known = old.digest is not None and new.digest is not None

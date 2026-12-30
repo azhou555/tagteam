@@ -302,6 +302,13 @@ class Replay(unittest.TestCase):
         cases.write_text(text)
         manifest.write_text(json.dumps({k: v for k, v in pinned.items() if k != "settings"}))
         self.assertIn("**not evaluated**. OUT has no manifest", report())
+        manifest.write_text(json.dumps(pinned))
+        self.assertIn("**does not fire**", report())
+        saved = self.out / self.intro[:7] / "B-codex-2" / "result.json"
+        result = json.loads(saved.read_text())
+        for prompt in (None, "another"):                 # saved before prompts were checked; not the pinned one
+            saved.write_text(json.dumps({**result, "prompt": prompt}))
+            self.assertIn("**not evaluated**. a review's prompt", report())
 
     def test_out_is_found_after_flags_with_values(self):
         self.assertEqual(rr.parse_args(["run", "--variant", "B", "OUT"]).out, pathlib.Path("OUT"))

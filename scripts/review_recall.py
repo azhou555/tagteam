@@ -261,11 +261,19 @@ def _manifest(digest, cfg):
             "prompts": hashlib.sha256(code.encode()).hexdigest()}
 
 
-def _unpinned(out, digest):
-    """Why OUT's results can't settle the decision rule: their cases or settings aren't the pinned ones. None if fine."""
+def _unpinned(out, digest, cases):
+    """Why OUT's results can't settle the decision rule: their cases, settings or prompts aren't the pinned ones. None
+    if fine."""
     m = state.read_json(out / "manifest.json") or {}
+
+    def strays(intro):
+        pins = (state.read_json(out / intro[:7] / "tree.json") or {}).get("prompts") or {}
+        saved = {(arm, r): state.read_json(out / intro[:7] / f"{arm}-{r}" / "result.json")
+                 for arm in ("A-codex", "B-codex") for r in DECISION_REPS}
+        return any(s and (not s.get("prompt") or s["prompt"] != pins.get(arm)) for (arm, _), s in saved.items())
     return ("OUT has no manifest that pins the review settings" if not m.get("settings") else
-            "cases.json changed after the replay" if m.get("cases") != digest else None)
+            "cases.json changed after the replay" if m.get("cases") != digest else
+            "a review's prompt was not checked against its pin" if any(strays(c["intro"]) for c in cases) else None)
 
 
 def _prompt_hash(text):
@@ -291,7 +299,7 @@ def review(out, case, slot, cfg, repo, tree, pinned, quota_run):
             core._unsandbox(result, cwd)
     work = max(d.glob(f"{agent}-*"), key=os.path.getmtime)
     state.write_json(d / "result.json", {"meta": rec, "result": result, "reads": state.read_json(work / "reads.json"),
-                                         "wrote": wrote, "work": work.name})
+                                         "wrote": wrote, "work": work.name, "prompt": pinned})
     with quota_run["lock"]:
         quota_run["streak"] = quota_run["streak"] + 1 if rec.get("quota_error") else 0
         if quota_run["streak"] >= QUOTA_STOP:
@@ -549,7 +557,7 @@ def score(out, jobs):
                            f"- verdict: {'none' if v is None else ('SAME' if v['same'] else 'different')}"
                            f" ({v['reason'] if v else ''})", ""]
     (out / "candidates.md").write_text("\n".join(detail))
-    report(out, cases, ["prod-1"] + slots, per, _unpinned(out, digest))
+    report(out, cases, ["prod-1"] + slots, per, _unpinned(out, digest, cases))
 
 
 def _arm_stats(cases, slots, per, arm):

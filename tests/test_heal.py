@@ -681,6 +681,17 @@ class CanaryInRepo(Rig, unittest.TestCase):
                     self.assertTrue(changed)
                     self.assertTrue(complete)
 
+    def test_an_empty_config_deleted_or_created_is_a_write(self):
+        path = pathlib.Path(self.repo, ".git/config")
+        text = path.read_text()
+        path.write_text("")
+        there = sandbox._shared(self.repo)
+        path.unlink()
+        gone = sandbox._shared(self.repo)
+        path.write_text(text)
+        for scans in ((there, gone), (gone, there)):
+            self.assertEqual(sandbox._shared_delta(*scans), (["(git config changed)"], [], True))
+
     def test_no_hooks_dir_is_a_finished_check(self):
         shutil.rmtree(os.path.join(self.repo, ".git/hooks"), ignore_errors=True)
         limits.disable("claude", "x", "r1", repo=self.repo)
