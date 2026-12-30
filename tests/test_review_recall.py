@@ -174,7 +174,14 @@ class Replay(unittest.TestCase):
         lens = rr.runner.RUBRICS["lens"]
         self.assertEqual([[k for k in lens if lens[k] in p] for p in prompts], [["correctness", "tests"]] * 3)
         self.assertEqual([rr.HISTORY_HEAD in p for p in prompts], [False, True, False])
-        with mock.patch.object(rr.router, "_assign", side_effect=TypeError("boom")), \
+        for section, key, value in (("review", "max_diff_chars", 10), ("review", "ignore", ["*.py"]),
+                                    ("classify", "risk", ["f.py"])):
+            other = {**real, section: {**real[section], key: value}}
+            with self.subTest(key), mock.patch.object(rr.config, "load", return_value=other), \
+                    self.assertRaisesRegex(SystemExit, "use a fresh OUT"):
+                rr.run(self.out, "B", 2, "codex", None, 1)
+        self.assertEqual(len(prompts), 3)
+        with mock.patch.object(rr.config, "load", return_value=real), mock.patch.object(rr.router, "_assign", side_effect=TypeError("boom")), \
                 self.assertRaisesRegex(SystemExit, "1 of 1 .*boom"):
             rr.run(self.out, "A", 1, "claude", None, 1)
 
@@ -209,6 +216,10 @@ class Replay(unittest.TestCase):
             text = report({**full, **gap})
             self.assertIn("**not evaluated**", text)
             self.assertNotIn("fires**", text)
+        slots += [f"B-codex-{r}" for r in (4, 5, 6)]                 # extra reps don't move the decision
+        self.assertIn("**fires**", report({**full, **{(c["id"], s): ok(False) for c in cases for s in slots[6:]}}))
+        slots[:] = slots[:3]                                         # B never ran: still says what is missing
+        self.assertIn("Complete: A 9 of 9, B 0 of 9", report({k: v for k, v in full.items() if k[1][0] != "B"}))
 
     def test_out_is_found_after_flags_with_values(self):
         self.assertEqual(rr.parse_args(["run", "--variant", "B", "OUT"]).out, pathlib.Path("OUT"))
