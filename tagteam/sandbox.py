@@ -214,7 +214,7 @@ class Shared(typing.NamedTuple):
     """The shared git dir as one scan saw it: what a sandboxed `git config` or hook install changes."""
     config: set | None          # `key=value` entries that could run code or redirect git; None: git couldn't parse them
     tracking: set               # branch.* entries: VS Code and `git push -u` write them mid-review, nothing runs them
-    digest: str | None          # of the config file's bytes
+    digest: str | None          # of the config file's bytes, "" with no such file; None: unreadable
     hooks: dict                 # {path: digest, None where a symlink dangles}
     unread: list                # hook paths that couldn't be read
 
@@ -222,8 +222,9 @@ class Shared(typing.NamedTuple):
 def _shared(repo):
     common = _common_dir(repo)
     path, hooks_dir = os.path.join(common, "config"), os.path.join(common, "hooks")
-    try:
-        lines = changes.git(common, "config", "--file", path, "--list").splitlines()
+    exists = os.path.lexists(path)
+    try:                                             # git fails on a missing file; it is just an empty config
+        lines = changes.git(common, "config", "--file", path, "--list").splitlines() if exists else []
         tracking = {l for l in lines if l.startswith("branch.")}
         config = set(lines) - tracking
     except (RuntimeError, OSError):
@@ -244,7 +245,7 @@ def _shared(repo):
                 unread.append(p)
     if unread:
         state.log("git hooks not fully read", repo=repo, unread=unread[:5])
-    return Shared(config, tracking, changes.file_digest(path), hooks, unread)
+    return Shared(config, tracking, changes.file_digest(path) if exists else "", hooks, unread)
 
 
 def _shared_delta(old, new):

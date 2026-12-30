@@ -211,6 +211,22 @@ class Replay(unittest.TestCase):
             conf.write_text("")
             rr.run(self.out, "B", 1, "codex", None, 1)
 
+    def test_a_git_diff_setting_changed_mid_run_saves_nothing_under_the_pinned_prompt(self):
+        rr.mine(self.out)
+        conf, sent = self.out / "gitconfig", []
+        conf.write_text("")
+
+        def run_one(agent, cfg, prompt, cwd, deadline, run_dir):
+            sent.append(prompt)
+            pathlib.Path(run_dir, f"{agent}-x").mkdir()
+            conf.write_text("[diff]\n\tcontext = 0\n")
+            return {"duration": 1}, {"findings": []}
+        with mock.patch.object(rr.runner, "run_one", run_one), \
+                mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(conf)), \
+                self.assertRaisesRegex(SystemExit, "1 of 2 .*prompt changed"):
+            rr.run(self.out, "A", 2, "codex", None, 1)
+        self.assertEqual((len(sent), len(list(self.out.glob("*/A-codex-*/result.json")))), (1, 1))
+
     def test_equal_findings_are_judged_once(self):
         rr.mine(self.out)
         f = {"severity": "major", "file": "f.py", "line": 5, "claim": "c", "evidence": "e", "suggested_fix": "s"}
