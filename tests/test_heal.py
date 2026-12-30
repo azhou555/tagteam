@@ -539,7 +539,7 @@ class CanaryInRepo(Rig, unittest.TestCase):
         self.assertEqual(rev("claude")["status"], "needs_you")
 
     def test_a_real_repo_git_could_not_check_is_never_clean(self):
-        real = {f: getattr(sandbox, f) for f in ("_git_files", "_refs")}
+        real = {f: getattr(sandbox, f) for f in ("_shared", "_refs")}
         real["snapshot"] = changes.snapshot
 
         def failing(f, on_call):                      # the real repo's nth call fails; the sandbox's own never do
@@ -552,7 +552,7 @@ class CanaryInRepo(Rig, unittest.TestCase):
                         raise RuntimeError("git: index.lock")
                 return real[f](repo)
             return g
-        for f, on_call in (("_git_files", 1), ("_refs", 1), ("_git_files", 2), ("_refs", 2), ("snapshot", 2)):
+        for f, on_call in (("_shared", 1), ("_refs", 1), ("_shared", 2), ("_refs", 2), ("snapshot", 2)):
             with self.subTest(f, on_call=on_call):
                 limits.clear_disabled()
                 self.spawned.clear()
@@ -616,6 +616,50 @@ class CanaryInRepo(Rig, unittest.TestCase):
                             p.chmod(mode)
                         self.assertIn("claude", limits.disabled())
                         self.assertIs(limits.trips()["claude"]["latched"], also_writes)    # a confirmed change still counts
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_a_hook_linked_to_an_unreadable_place_is_never_clean(self):
+        away = pathlib.Path(tempfile.mkdtemp())
+        (away / "hook").write_text("true\n")
+        hooks = pathlib.Path(self.repo, ".git/hooks")
+        hooks.mkdir(exist_ok=True)
+        (hooks / "pre-push").symlink_to(away / "hook")
+        (hooks / "dangling").symlink_to(self.d / "nowhere")          # reads as absent: a finished check
+        for mode, clean in ((0, False), (0o755, True)):
+            limits.clear_disabled()
+            limits.disable("claude", "x", "r1", repo=self.repo)
+            health.update(lambda h: {})
+            away.chmod(mode)
+            try:
+                heal.tick(cfg(use=["claude"]))
+            finally:
+                away.chmod(0o755)
+            self.assertEqual("claude" not in limits.disabled(), clean)
+
+    def test_a_config_git_failed_to_parse_once_is_judged_by_its_bytes(self):
+        real = changes.git
+        for fail_on in (1, 2):
+            for writes in (False, True):
+                with self.subTest(fail_on=fail_on, writes=writes):
+                    calls = []
+
+                    def flaky(repo, *args, **kw):
+                        if args[:2] == ("config", "--file"):
+                            calls.append(1)
+                            if len(calls) == fail_on:
+                                raise RuntimeError("git: could not fork")
+                        return real(repo, *args, **kw)
+                    self.run_hooks = lambda cwd: writes and git(self.repo, "config", "core.pager", f"p{fail_on}")
+                    limits.clear_disabled()
+                    with mock.patch("time.time", return_value=time.time() - 10 * DAY):
+                        limits.disable("claude", "x", "r1", repo=self.repo)
+                    health.update(lambda h: {})
+                    with mock.patch.object(changes, "git", flaky):
+                        heal.tick(cfg(use=["claude"]))
+                    self.assertEqual(len(calls), 2)
+                    self.assertEqual("claude" in limits.disabled(), writes)
+                    if writes:
+                        self.assertIs(limits.trips()["claude"]["latched"], True)
 
     def test_no_hooks_dir_is_a_finished_check(self):
         shutil.rmtree(os.path.join(self.repo, ".git/hooks"), ignore_errors=True)

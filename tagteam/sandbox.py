@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 import time
+import typing
 
 from . import changes, state
 
@@ -209,37 +210,54 @@ def _common_dir(repo):
     return common if os.path.isabs(common) else os.path.join(repo, common)
 
 
-def _config(path):
-    """(entries that could run code or redirect git, branch.* tracking entries): `key=value` lines. Branch
-    tracking is what VS Code and `git push -u` write mid-review; nothing in it runs code. Unparseable config
-    is one opaque entry, so any change to it still counts."""
-    try:
-        lines = changes.git(os.path.dirname(path), "config", "--file", path, "--list").splitlines()
-    except (RuntimeError, OSError):
-        return {f"(unparseable config {changes.file_digest(path)})"}, set()
-    return {l for l in lines if not l.startswith("branch.")}, {l for l in lines if l.startswith("branch.")}
+class Shared(typing.NamedTuple):
+    """The shared git dir as one scan saw it: what a sandboxed `git config` or hook install changes."""
+    config: set | None          # `key=value` entries that could run code or redirect git; None: git couldn't parse them
+    tracking: set               # branch.* entries: VS Code and `git push -u` write them mid-review, nothing runs them
+    digest: str | None          # of the config file's bytes
+    hooks: dict                 # {path: digest, None where a symlink dangles}
+    unread: list                # hook paths that couldn't be read
 
 
-def _git_files(repo):
-    """The shared git dir's config entries and hook digests: what a sandboxed `git config` or hook install
-    changes. Returns ({config entry or hook path: digest-or-True}, branch tracking entries, hook paths it
-    couldn't read)."""
+def _shared(repo):
     common = _common_dir(repo)
-    risky, tracking = _config(os.path.join(common, "config"))
-    out = dict.fromkeys(risky, True)
-    hooks, unread = os.path.join(common, "hooks"), []
+    path, hooks_dir = os.path.join(common, "config"), os.path.join(common, "hooks")
+    try:
+        lines = changes.git(common, "config", "--file", path, "--list").splitlines()
+        tracking = {l for l in lines if l.startswith("branch.")}
+        config = set(lines) - tracking
+    except (RuntimeError, OSError):
+        config, tracking = None, set()
+    hooks, unread = {}, []
 
     def missed(e):
         if not isinstance(e, FileNotFoundError):     # no hooks dir: nothing to read
-            unread.append(e.filename or hooks)
-    for root, _, files in os.walk(hooks, onerror=missed):
+            unread.append(e.filename or hooks_dir)
+    for root, _, files in os.walk(hooks_dir, onerror=missed):
         for p in (os.path.join(root, f) for f in files):
-            out[p] = changes.file_digest(p)
-            if out[p] is None and os.path.exists(p):
+            try:
+                with open(p, "rb") as f:
+                    hooks[p] = hashlib.sha256(f.read()).hexdigest()
+            except FileNotFoundError:                # a dangling symlink runs nothing
+                hooks[p] = None
+            except OSError:
                 unread.append(p)
     if unread:
         state.log("git hooks not fully read", repo=repo, unread=unread[:5])
-    return out, tracking, unread
+    return Shared(config, tracking, changes.file_digest(path), hooks, unread)
+
+
+def _shared_delta(old, new):
+    """(changed config entries and hooks, changed branch tracking, whether both scans could tell). A hook either scan
+    couldn't read is left out: a difference there proves nothing. Config git couldn't parse is judged by its bytes."""
+    unread = {*old.unread, *new.unread}
+    hooks = _delta(*({k: v for k, v in m.items() if not any(k == u or k.startswith(u + os.sep) for u in unread)}
+                     for m in (old.hooks, new.hooks)))
+    if old.config is not None and new.config is not None:
+        entries = lambda name: _delta(*(dict.fromkeys(getattr(x, name), True) for x in (old, new)))
+        return entries("config") + hooks, entries("tracking"), not unread
+    known = old.digest is not None and new.digest is not None
+    return ["(git config changed)"] * (known and old.digest != new.digest) + hooks, [], known and not unread
 
 
 def _delta(old, new):
@@ -280,12 +298,11 @@ class Watch:
     def __init__(self, repo, tree, outside_paths=()):
         self.repo, self.tree = repo, tree
         self.outside = {p: changes.file_digest(p) for p in outside_paths}
-        self.git = self.tracking = self.refs = None
-        self.unchecked, self.unread = False, []
+        self.git = self.refs = None
+        self.unchecked = False
         if repo:
             try:
-                (self.git, self.tracking, self.unread), self.refs = _git_files(repo), _refs(repo)
-                self.unchecked = bool(self.unread)
+                self.git, self.refs = _shared(repo), _refs(repo)
             except (RuntimeError, OSError) as e:
                 self.unchecked = True
                 state.log("git state not watched", repo=repo, error=repr(e))
@@ -297,12 +314,8 @@ class Watch:
             return out
         try:
             if self.git is not None:
-                now, tracking, unread = _git_files(self.repo)
-                self.unchecked |= bool(unread)
-                unread = {*self.unread, *unread}     # missing from one scan, so a difference there proves nothing
-                out["git"] = _delta(*({k: v for k, v in m.items() if not any(
-                    k == u or k.startswith(u + os.sep) for u in unread)} for m in (self.git, now)))
-                out["repo"]["config"] = _delta(dict.fromkeys(self.tracking, True), dict.fromkeys(tracking, True))
+                out["git"], out["repo"]["config"], complete = _shared_delta(self.git, _shared(self.repo))
+                self.unchecked |= not complete
                 refs = _refs(self.repo)
                 out["repo"]["refs"] = sorted(k for k in set(refs) | set(self.refs) if refs.get(k) != self.refs.get(k))
             if self.tree:

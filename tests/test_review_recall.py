@@ -191,9 +191,25 @@ class Replay(unittest.TestCase):
                     mock.patch.object(rr.inspect, "getsource", edited), self.assertRaisesRegex(SystemExit, "use a fresh OUT"):
                 rr.run(self.out, "B", 2, "codex", None, 1)
         self.assertEqual(len(prompts), 3)
-        with mock.patch.object(rr.config, "load", return_value=real), mock.patch.object(rr.router, "_assign", side_effect=TypeError("boom")), \
+        with mock.patch.object(rr.config, "load", return_value=real), mock.patch.object(rr.runner, "run_one", side_effect=TypeError("boom")), \
                 self.assertRaisesRegex(SystemExit, "1 of 1 .*boom"):
             rr.run(self.out, "A", 1, "claude", None, 1)
+
+    def test_a_resume_with_another_git_diff_setting_needs_a_fresh_out(self):
+        rr.mine(self.out)
+
+        def run_one(agent, cfg, prompt, cwd, deadline, run_dir):
+            pathlib.Path(run_dir, f"{agent}-x").mkdir()
+            return {"duration": 1}, {"findings": []}
+        conf = self.out / "gitconfig"
+        with mock.patch.object(rr.runner, "run_one", run_one), mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(conf)):
+            conf.write_text("")
+            rr.run(self.out, "A", 1, "codex", None, 1)
+            conf.write_text("[diff]\n\tcontext = 0\n")
+            with self.assertRaisesRegex(SystemExit, "use a fresh OUT"):
+                rr.run(self.out, "B", 1, "codex", None, 1)
+            conf.write_text("")
+            rr.run(self.out, "B", 1, "codex", None, 1)
 
     def test_equal_findings_are_judged_once(self):
         rr.mine(self.out)
