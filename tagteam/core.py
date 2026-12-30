@@ -691,7 +691,7 @@ def _turn_end(ev, cfg, lock, fd):
     rebuttal = changed == 0 and bool(prior)
     if rebuttal:                                     # no fix: the author may be answering, so recheck the turn's whole diff
         if not whole:
-            _nothing_to_review(sf, s, head, head_ts, artifacts)
+            _nothing_to_review(sf, s, head, head_ts)
             state.log("rebuttal not re-checked (nothing to diff)", author=ev.agent, session=ev.session_id)
             return None
         artifacts, changed = whole, sum(a["lines_changed"] for a in whole)
@@ -699,7 +699,7 @@ def _turn_end(ev, cfg, lock, fd):
         if labels is not None:
             labels.update(worktree_labels)
     elif changed == 0:
-        _nothing_to_review(sf, s, head, head_ts, artifacts)
+        _nothing_to_review(sf, s, head, head_ts)
         return None
     # Round 1 skips trivial edits; later rounds and carried issues re-check any fix, however small.
     if (not rebuttal and s["round"] == 0 and not prior and changed < cfg["triggers"]["min_changed_lines"]) \
@@ -783,9 +783,9 @@ def _advance(cur, head, head_ts, artifacts, digests=None):
     cur.pop("hold", None)
 
 
-def _nothing_to_review(sf, s, head, head_ts, artifacts):
-    """The review point moves past a Stop that saw no change, so a command that wrote nothing no longer holds it."""
-    if head and not artifacts:
+def _nothing_to_review(sf, s, head, head_ts):
+    """The review point moves past a Stop with no changed line to review, so a finished command no longer holds it."""
+    if head:
         _write_back(sf, s.get("turn_id"), lambda cur: cur.update(baseline=head, baseline_ts=head_ts))
 
 

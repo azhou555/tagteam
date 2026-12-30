@@ -10,7 +10,7 @@ Session ledger  ledger/<agent>-<sid>.json  {"pending": {call: pending}, "calls":
   pending  {call, agent_id, tool, t0, repo, kind: files|tree|skipped, pre: {abs path: blob|None} | tree id, snapshot_ms?,
             ended?: when a Stop found no agent running, for a subagent's call}
   closed   {call, agent_id, tool, kind, t0, t1, repo, deltas: {abs path: [pre blob, post blob]}, snapshot_ms?}
-  job      {call, agent_id, task, t0, repo, ended?}: a closed call whose command went on in the background
+  job      {call, agent_id, task, t0, repo: its cwd, ended?}: a command that went on in the background
 Repo journal    journal/<sha1(repo)[:16]>.jsonl, one line per closed call that changed something:
   {ts, session, agent_id, call, t0, t1, paths}
 """
@@ -145,6 +145,9 @@ def check_hooks(ev):
 
 def post(ev, cfg):
     call_id = ev.call["id"]
+    if ev.call["task"]:                              # first, and with no git call: a failure below must not lose it
+        job = {"call": call_id, "agent_id": ev.call["agent_id"], "task": ev.call["task"], "t0": time.time(), "repo": ev.cwd}
+        _update(ev, lambda d: d.setdefault("jobs", []).append(job))
     p = ((state.read_json(_file(ev)) or {}).get("pending") or {}).get(call_id)
     if not p:                                        # no Pre hook ran: installed mid-call, or hooks older than the package
         distrust(ev)
@@ -166,9 +169,6 @@ def post(ev, cfg):
     def close(d):
         d["pending"].pop(call_id, None)
         d["calls"].append(closed)
-        if ev.call["task"]:
-            d.setdefault("jobs", []).append({**{k: closed[k] for k in ("call", "agent_id", "t0", "repo")},
-                                             "task": ev.call["task"]})
         if p["kind"] == "tree" and slow:
             d.setdefault("slow", {})[repo] = True
     _update(ev, close)

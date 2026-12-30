@@ -626,6 +626,36 @@ class LateWrites(Session, unittest.TestCase):
                 [open_issue] = state.read_json(state.path("sessions", "claude-sess1.json"))["prior"]
                 self.assertEqual((open_issue["file"], open_issue["gate"]), ("old.py", "advise"))
 
+    def test_a_mode_only_change_does_not_hold_the_baseline_past_a_stop(self):
+        self.prompt()
+        self.background(act=lambda: os.chmod(self.p("a.py"), 0o755))
+        self.stop_with()
+        self.assertFalse(self.edit_between_turns())
+
+    def test_a_failed_snapshot_does_not_lose_the_background_command(self):
+        real = ledger._timed_snapshot
+        for fail_on in (1, 2):                           # in Pre: no call on record; in Post: the call stays open
+            with self.subTest(fail_on=fail_on):
+                self.unrig()
+                self.setUp()
+                self.prompt()
+                self.write(self.p("first.py"), FEATURE)
+                calls = []
+
+                def flaky(repo):
+                    calls.append(1)
+                    if len(calls) == fail_on:
+                        raise RuntimeError("git: index.lock")
+                    return real(repo)
+                with mock.patch.object(ledger, "_timed_snapshot", flaky):
+                    self.background()
+                self.assertGreaterEqual(len(calls), fail_on)
+                self.stop_with(running=[self.SHELL])
+                self.put("late.py")
+                self.prompt()
+                self.stop_with()
+                self.assertTrue(self.reviewed("late.py"))
+
     def test_in_a_large_repo_a_subagent_command_after_stop_is_reviewed_as_a_suggestion(self):
         self.large_repo()
         self.prompt()

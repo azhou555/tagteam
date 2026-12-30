@@ -29,7 +29,7 @@ How often: in this project, 7 of 703 shell commands ran in the background. Acros
 
 **1. Record background commands.** `parse_claude_shaped` forwards two more fields: the task id from PostToolUse's
 `tool_response`, and Stop's `background_tasks`, the list of what is still running. A call whose response has a task id
-closes as usual and leaves a job: `{call, agent_id, task, t0, repo}`. That covers `run_in_background` and a command that
+closes as usual and leaves a job: `{call, agent_id, task, t0, repo}`, recorded even when the call's snapshot fails. That covers `run_in_background` and a command that
 outran its timeout and was moved to the background, which never sets that flag.
 
 - A Stop that no longer lists a job sets its `ended`. Task notifications aren't used: 3 of 11 commands had none.
