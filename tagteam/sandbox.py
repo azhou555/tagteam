@@ -263,16 +263,19 @@ class Watch:
     """What the review must not change. `after()` reports, in three classes of increasing doubt:
     git: shared config entries (`+key=value` / `-key=value`) and hook paths that changed (a security signal),
     outside: touched outside-repo files that changed, repo: {tree: [paths], refs: [names], config: [branch.*
-    entries]} for the real working tree, non-remote refs and branch tracking (maybe the user's own doing)."""
+    entries]} for the real working tree, non-remote refs and branch tracking (maybe the user's own doing).
+    `unchecked` is True once git failed a check: an empty report then proves nothing."""
 
     def __init__(self, repo, tree, outside_paths=()):
         self.repo, self.tree = repo, tree
         self.outside = {p: changes.file_digest(p) for p in outside_paths}
         self.git = self.tracking = self.refs = None
+        self.unchecked = False
         if repo:
             try:
                 (self.git, self.tracking), self.refs = _git_files(repo), _refs(repo)
             except (RuntimeError, OSError) as e:
+                self.unchecked = True
                 state.log("git state not watched", repo=repo, error=repr(e))
 
     def after(self):
@@ -292,5 +295,6 @@ class Watch:
                 if head != self.tree:
                     out["repo"]["tree"] = changes.git(self.repo, "diff", "--name-only", self.tree, head).split()
         except (RuntimeError, OSError) as e:
+            self.unchecked = True
             state.log("real repo not re-checked", repo=self.repo, error=repr(e))
         return out
