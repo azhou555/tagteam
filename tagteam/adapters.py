@@ -24,7 +24,9 @@ class HookEvent:
     turn_id: str = ""
     last_message: str = ""
     plan_text: str = ""
-    call: dict = None               # {id, agent_id, tool, input}: a tool call the ownership ledger records
+    call: dict = None               # {id, agent_id, tool, input, task}: a tool call the ownership ledger records; task
+                                    # is the background task it left running
+    running: list = None            # {id, type} of the background tasks and agents still going at Stop; None: not told
     notices: bool = True            # the harness shows this event's notices (OpenCode 2.x drops them)
 
 

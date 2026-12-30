@@ -1,6 +1,6 @@
 # Plan: review what is written after a turn ends
 
-Status: proposed 2026-12-29. No code changed yet.
+Status: built 2026-12-30, with the changes to part 1 that the live runs called for.
 
 ## Problem
 
@@ -27,28 +27,34 @@ How often: in this project, 7 of 703 shell commands ran in the background. Acros
 
 ## Change
 
-**1. Record background commands.** `parse_claude_shaped` forwards two more fields: `tool_input.run_in_background` from
-PreToolUse and the task id from PostToolUse's `tool_response`. Until PostToolUse, the call is in `pending` as today. Then
-it closes as usual and leaves a job: `{call, task id or none, t0, repo, ended: none}`.
+**1. Record background commands.** `parse_claude_shaped` forwards two more fields: the task id from PostToolUse's
+`tool_response`, and Stop's `background_tasks`, the list of what is still running. A call whose response has a task id
+closes as usual and leaves a job: `{call, agent_id, task, t0, repo}`. That covers `run_in_background` and a command that
+outran its timeout and was moved to the background, which never sets that flag.
 
-- The `<task-notification>` prompt that names the id sets `ended`.
-- PostToolUseFailure means the command never started, so it leaves no job.
-- A job with no task id, or whose notification never comes, stays open until the ledger's 24-hour limit.
+- A Stop that no longer lists a job sets its `ended`. Task notifications aren't used: 3 of 11 commands had none.
+- A subagent's command isn't listed by itself while its agent runs, and is killed when the agent finishes. So a
+  subagent's job, and a call it never finished, end at the first Stop that lists no running agent.
+- If Stop carries no list (an older Claude Code), a job stays open until the ledger's 24-hour limit.
 
 **2. Keep the baseline while something may have written.** `unreviewed` also returns true for:
 
-- a subagent's pending call, whenever it started. A main-agent call still pending after its own Stop was abandoned, so
+- a subagent's pending call, whenever it started, until it ends as in part 1. A main-agent call still pending after its own Stop was abandoned, so
   that one stays ignored;
 - a job in this repo that is open, or that ended after the review point. A finished job is dropped only once the review
-  point has moved past its end, so an interrupted notification turn can't lose its writes;
+  point has moved past its end, so an interrupted turn can't lose its writes;
 - a skipped call since the review point.
 
-If the tree hasn't changed, the diff is empty and no review runs.
+If the tree hasn't changed, the diff is empty and no review runs. Such a Stop now moves the review point too. Before, it
+left it in place, so one skipped `ls` would have kept the baseline until the 24-hour limit.
 
 **3. After a skipped call, only proven files can block.** Today one skipped call makes the ledger fall back to "all
 own": every changed file can block, including your edits (E). Parts 1 and 2 bring more of those files into a review, so
 the fallback has to go first. Instead, a window with a skipped call uses the labels the ledger already works out. A file
 is own when this session's recorded calls on it chain unbroken, and a suggestion otherwise.
+
+One exception stays, in every repo: a file with an open blocker keeps blocking in the fix rounds that follow, so your
+edit to that same file can block too. Matching the old finding instead of the file would let a reworded blocker go.
 
 Nothing has to remember which files changed late. An earlier draft kept a list of late files in the session, and each
 way of moving the review point (a background review finishing, a rebuttal of the whole turn, a Stop that doesn't
@@ -80,22 +86,25 @@ counts as the session's (docs/attribution-redesign.md, "Residual").
 
 - Processes tagteam can't see: `cmd &`, `nohup`, daemons.
 - Late writes outside the repo.
+- Late shell writes in an `isolation: worktree` subagent's worktree. The repo's snapshot doesn't hold it, and only
+  recorded calls show what changed there.
 - Late writes with no later prompt in the session: no hook runs, so nothing can review them.
 
 ## Tests
 
-- A, B and C are reviewed at the next Stop, as suggestions. Each test must fail on `main` first.
+- A, B and C are reviewed at the next Stop. B and C are suggestions. In A the subagent's call closes with its changes, so
+  the file is own and can block. Each test failed on `main` first.
 - E gives a suggestion. A file the session wrote with Edit or Write in the same turn still blocks.
 - In a large repo, your edit between turns never blocks: not after an older background review finishes, not in a rebuttal
   with no new edits, and not after a Stop that doesn't move the review point.
 - In a large repo, a background command that first writes after the next prompt gives a suggestion.
-- A notification turn is interrupted before Stop, and another prompt follows: the job's writes are still reviewed.
-- A job with no task id, and one whose start failed.
+- A turn is interrupted before Stop, and another prompt follows: the job's writes are still reviewed.
+- A Stop with no task list ends no job. A subagent's job and unfinished call end with the last running agent.
+- A command that wrote nothing doesn't hold the baseline past the next Stop.
 - A subagent file write that finishes after Stop still blocks (existing test).
 - After the finished job's writes are reviewed, an edit between turns is not reviewed, as today.
 - An abandoned main-agent call doesn't hold the baseline any longer than today.
-- One live run first: a background command that writes after Stop, with real hook payloads. It must confirm that
-  PostToolUse carries the task id, which so far is seen only in transcripts. There, 8 of 11 background commands had a
-  notification naming the same id.
+- Three live runs first (Claude Code 2.1.358): a background command and one that outran its timeout, a foreground
+  subagent's background command, and a background subagent's. They gave the rules in part 1.
 
 All three parts go in one PR: part 2 is not safe without part 3.

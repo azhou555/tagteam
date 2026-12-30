@@ -38,8 +38,10 @@ def parse_claude_shaped(agent, p):
     name = p.get("hook_event_name")
     if name in ("PreToolUse", "PostToolUse", "PostToolUseFailure") and p.get("tool_use_id") \
             and p.get("tool_name") in LEDGER_TOOLS.get(agent, ()):
+        response = p.get("tool_response")            # a command run in the background, or moved there by its timeout
         ev.call = {"id": p["tool_use_id"], "agent_id": p.get("agent_id"), "tool": p.get("tool_name"),
-                   "input": p.get("tool_input")}
+                   "input": p.get("tool_input"),
+                   "task": response.get("backgroundTaskId") if isinstance(response, dict) else None}
     if name == "UserPromptSubmit":
         ev.phase, ev.prompt = "turn-start", p.get("prompt", "")
     elif name in ("PostToolUse", "PostToolUseFailure"):     # a Bash that exits non-zero gets the Failure event
@@ -49,6 +51,8 @@ def parse_claude_shaped(agent, p):
     elif name == "Stop":
         ev.phase = "turn-end"
         ev.last_message = p.get("last_assistant_message") or ""
+        if isinstance(p.get("background_tasks"), list):
+            ev.running = [{"id": t.get("id"), "type": t.get("type")} for t in p["background_tasks"]]
     elif name == "PreToolUse" and p.get("tool_name") == "ExitPlanMode":
         ev.phase = "plan-gate"
         ev.plan_text = (p.get("tool_input") or {}).get("plan", "")

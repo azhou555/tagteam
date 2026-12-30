@@ -633,6 +633,7 @@ def _carry(open_issues, owed=None):
 
 def turn_end(ev, cfg):
     _ledger(ev, cfg, lambda: ledger.check_hooks(ev))     # also for a Stop that returns before it labels any change
+    _ledger(ev, cfg, lambda: ledger.settle(ev))          # before this Stop's snapshot, which then holds all they wrote
     return _session_guard(ev, cfg["review"]["deadline_s"], _turn_end, ev, cfg, busy=lambda: _still_running(ev, cfg))
 
 
@@ -697,6 +698,8 @@ def _turn_end(ev, cfg, lock, fd):
         if labels is not None:
             labels.update(worktree_labels)
     elif changed == 0:
+        if head and not artifacts:                   # nothing to review up to here: a command that wrote nothing is done
+            _write_back(sf, s.get("turn_id"), lambda cur: cur.update(baseline=head, baseline_ts=head_ts))
         return None
     # Round 1 skips trivial edits; later rounds and carried issues re-check any fix, however small.
     if (not rebuttal and s["round"] == 0 and not prior and changed < cfg["triggers"]["min_changed_lines"]) \

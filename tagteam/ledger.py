@@ -5,9 +5,12 @@ core calls every entry point through a guard: a failure is logged and the review
 the session's own. See docs/attribution-redesign.md.
 
 Session ledger  ledger/<agent>-<sid>.json  {"pending": {call: pending}, "calls": [closed], "tracked": {repo: n},
-                                          "slow": {repo: true}, "untrusted": time of the last call that went unrecorded}
-  pending  {call, agent_id, tool, t0, repo, kind: files|tree|skipped, pre: {abs path: blob|None} | tree id, snapshot_ms?}
+                                          "slow": {repo: true}, "untrusted": time of the last call that went unrecorded,
+                                          "jobs": [job]}
+  pending  {call, agent_id, tool, t0, repo, kind: files|tree|skipped, pre: {abs path: blob|None} | tree id, snapshot_ms?,
+            ended?: when a Stop found no agent running, for a subagent's call}
   closed   {call, agent_id, tool, kind, t0, t1, repo, deltas: {abs path: [pre blob, post blob]}, snapshot_ms?}
+  job      {call, agent_id, task, t0, repo, ended?}: a closed call whose command went on in the background
 Repo journal    journal/<sha1(repo)[:16]>.jsonl, one line per closed call that changed something:
   {ts, session, agent_id, call, t0, t1, paths}
 """
@@ -42,6 +45,7 @@ def _update(ev, change):
         cutoff = time.time() - TTL
         d["pending"] = {k: v for k, v in d["pending"].items() if v["t0"] >= cutoff}
         d["calls"] = [c for c in d["calls"] if c["t1"] >= cutoff]
+        d["jobs"] = [j for j in d.get("jobs", []) if j["t0"] >= cutoff]
         state.write_json(f, d)
 
 
@@ -162,12 +166,30 @@ def post(ev, cfg):
     def close(d):
         d["pending"].pop(call_id, None)
         d["calls"].append(closed)
+        if ev.call["task"]:
+            d.setdefault("jobs", []).append({**{k: closed[k] for k in ("call", "agent_id", "t0", "repo")},
+                                             "task": ev.call["task"]})
         if p["kind"] == "tree" and slow:
             d.setdefault("slow", {})[repo] = True
     _update(ev, close)
     if repo and deltas:
         journal_append(repo, {"ts": closed["t1"], "session": ev.session_id, "agent_id": closed["agent_id"],
                               "call": call_id, "t0": closed["t0"], "t1": closed["t1"], "paths": sorted(deltas)})
+
+
+def settle(ev):
+    """End what this Stop no longer lists as running. A subagent's command isn't listed by itself, only its agent, and
+    dies with it: with no agent left, its jobs and its unfinished calls (an interrupt) are over."""
+    d = state.read_json(_file(ev)) or {}
+    if ev.running is None or not (d.get("jobs") or d.get("pending")):
+        return
+    ids, agents = {t["id"] for t in ev.running}, any(t["type"] != "shell" for t in ev.running)
+
+    def end(d):
+        for x in d.get("jobs", []) + [p for p in d["pending"].values() if p["agent_id"]]:
+            if x.get("task") not in ids and not (x["agent_id"] and agents):
+                x.setdefault("ended", time.time())
+    _update(ev, end)
 
 
 def _overlaps(calls):
@@ -220,10 +242,15 @@ def _window(ev, since):
 
 
 def unreviewed(ev, repo, since):
-    """True when this session has tool calls since `since` that wrote under `repo` or may still be writing."""
+    """True when this session's tool calls wrote under `repo` since `since`, or may have: a call too costly to snapshot,
+    one still open, or a background job, until a review point passes its end. A main-agent call open since before the
+    review point was abandoned: the agent can't stop with one running."""
     d, calls = _window(ev, since)
+    maybe = [c for c in calls if c["kind"] == "skipped"] + [
+        x for x in [*d.get("jobs", []), *d.get("pending", {}).values()]
+        if x.get("ended", since) >= since and (x["agent_id"] or x.get("task") or x["t0"] >= since)]
     return any(changes.in_repo(p, repo) for c in calls for p in c["deltas"]) or any(
-        p["t0"] >= since and p.get("repo") and changes.in_repo(p["repo"], repo) for p in d.get("pending", {}).values())
+        x["repo"] and changes.in_repo(x["repo"], repo) for x in maybe)
 
 
 def owners(ev, cfg, s, base, since, head, artifacts):
@@ -244,7 +271,7 @@ def owners(ev, cfg, s, base, since, head, artifacts):
         b, now = blobs.get(a["path"], [None, None])
         labels[a["path"]] = _label(calls, path, b, now, others)
     skipped = sum(c["kind"] == "skipped" for c in calls)
-    trusted = repo and not skipped and d.get("untrusted", 0) < since
+    trusted = repo and d.get("untrusted", 0) < since     # after a skipped call the labels still hold: what it wrote is unproven
     by = lambda label: sorted(norm(os.path.join(repo, p)) for p, v in labels.items() if v == label)
     today = sorted(norm(os.path.join(repo or "", a["path"])) for a in in_repo)
     _sweep_dead_ledgers()
