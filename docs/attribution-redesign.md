@@ -11,12 +11,13 @@ Status: Phase D (Claude cutover) implemented 2026-11-25. Codex joined the ledger
 - **Started early.** The cutover shipped after one day of shadow data (3 Stops, 0 foreign, 0 overlaps)
   instead of a week, at the user's request. `shadow.jsonl` keeps logging every Stop, with a `fallback` flag.
 - **The baseline is kept only for own work.** `turn_start` keeps the old baseline when the session's ledger
-  holds calls since it, or after a stopped or timed-out review (`hold`). An editor edit between turns with
-  no own work is not reviewed, as before; a git pull between idle turns would otherwise become a large
+  shows it wrote since then or may have (a call too costly to snapshot, a background command or subagent call still
+  open: docs/plans/2026-12-29-late-writes.md), or after a stopped or timed-out review (`hold`). An editor edit between
+  turns with no own work is not reviewed, as before; a git pull between idle turns would otherwise become a large
   unattributed review. A Stop that skips by choice (trivial change, untriggered kind) advances it.
-- **Fallback to "all own"** when the ledger can't vouch: a skipped Bash snapshot in the window, a PostToolUse
-  with no PreToolUse (hooks older than the package), any ledger error, `[ledger] attribute = false`, or a
-  author other than Claude or Codex.
+- **Fallback to "all own"** when the ledger can't vouch: a PostToolUse with no PreToolUse (hooks older than the
+  package), any ledger error, `[ledger] attribute = false`, or an author other than Claude or Codex. A skipped Bash snapshot is no reason since 2026-12-30: in a repo too large to
+  snapshot, only files with an unbroken chain of recorded calls can block, and the rest are suggestions.
 - **Contested overlaps across sessions** are not resolved: any call by another session that changed the path
   in the window makes it foreign, even when that write landed inside one of this session's Bash calls. The
   "Edit beats a snapshot" rule is not built, so a path both sessions claim is a suggestion for both.
@@ -25,9 +26,9 @@ Status: Phase D (Claude cutover) implemented 2026-11-25. Codex joined the ledger
   a suggestion here. The `foreign` count in `shadow.jsonl` shows how often.
 - **A file with an open blocker stays blocking** in the fix rounds that follow, even when that round's diff
   doesn't touch it, so another writer's change in the round can't release it.
-- **A call with no PostToolUse** (interrupt, denied permission) stays pending for 24 h and keeps the
-  baseline from advancing at turn start, so changes between those turns join the next review as
-  suggestions. This costs reviews but loses no coverage. Phase E's abandoned-call recovery closes these.
+- **A call with no PostToolUse** (interrupt, denied permission) keeps the baseline from advancing at turn start until a
+  review point passes it, so changes between those turns join the next review as suggestions. A subagent's may still be
+  running, so it counts until a Stop lists no running agent, or for 24 h if Stop has no list.
 - **F3** worktree deltas are diffed from the first call's `pre` blob (written with `hash-object -w`) to the
   current file, and labelled with the same chain rule.
 - Own calls pruned after 24 h leave their change unattributed.

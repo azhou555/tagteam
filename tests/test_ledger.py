@@ -31,20 +31,21 @@ class Session(HookRig):
     def prompt(self, sid="sess1"):
         return self.run_hook("claude", "x", self.claude("UserPromptSubmit", prompt="go", session_id=sid))
 
-    def tool(self, name, tool_input, act, call="toolu_1", sid="sess1", cwd=None, **kw):
+    def tool(self, name, tool_input, act, call="toolu_1", sid="sess1", cwd=None, response=None, **kw):
         """Pre, the tool's own effect, Post: the two hook outputs."""
         payload = self.claude("PreToolUse", tool_name=name, tool_input=tool_input, tool_use_id=call, session_id=sid,
                               cwd=cwd or self.repo, **kw)
         out = [self.run_hook("claude", "x", payload)]
         act()
-        out.append(self.run_hook("claude", "x", {**payload, "hook_event_name": "PostToolUse", "tool_response": {}}))
+        out.append(self.run_hook("claude", "x", {**payload, "hook_event_name": "PostToolUse",
+                                                 "tool_response": response or {}}))
         return out
 
     def write(self, path, text, **kw):
         return self.tool("Write", {"file_path": path, "content": text}, lambda: pathlib.Path(path).write_text(text), **kw)
 
-    def stop(self, sid="sess1"):
-        return self.run_hook("claude", "x", self.claude("Stop", last_assistant_message="done", session_id=sid))
+    def stop(self, sid="sess1", **kw):
+        return self.run_hook("claude", "x", self.claude("Stop", last_assistant_message="done", session_id=sid, **kw))
 
     def shadow(self):
         lines = state.read_jsonl(state.path("shadow.jsonl"))
@@ -458,6 +459,254 @@ class Attribution(Session, unittest.TestCase):
         self.assertEqual(self.stop_with({"copilot": BLOCKER("link.py")})["decision"], "block")
 
 
+class LateWrites(Session, unittest.TestCase):
+    """What a session's command writes after its turn ended is reviewed at the next Stop, and never makes the user's own
+    edits block. Payload shapes are from a live run (Claude Code 2.1.358): PostToolUse carries `backgroundTaskId`, also
+    for a command that outran its timeout, and Stop lists what still runs in `background_tasks`."""
+    SHELL = {"id": "b1", "type": "shell", "status": "running", "description": "", "command": "make"}
+    AGENT = {"id": "a1", "type": "subagent", "status": "running", "description": "", "agent_type": "general-purpose"}
+
+    def large_repo(self):
+        self.unrig()
+        self.rig(use_toml(["copilot", "agy"]) + "[ledger]\nmax_tree_files = 0\n", attribute=True)
+
+    def stop_with(self, results=None, running=()):
+        with mock.patch.object(runner, "run_all", self.fake_run_all(results or {})):
+            return self.stop(**({} if running is None else {"background_tasks": list(running)}))
+
+    def put(self, rel, text=FEATURE):
+        pathlib.Path(self.p(rel)).write_text(text)
+
+    def bash(self, call, act=lambda: None, **kw):
+        return self.tool("Bash", {"command": "make"}, act, call=call, **kw)
+
+    def background(self, call="bg", **kw):
+        return self.bash(call, response={"stdout": "", "backgroundTaskId": "b1"}, **kw)
+
+    def reviewed(self, rel):
+        return any(rel in job for jobs in self.calls for job in jobs.values())
+
+    def edit_between_turns(self, rel="editor.py"):
+        """The user edits a file, then prompts; True if the next Stop reviews it."""
+        self.put(rel)
+        self.prompt()
+        self.assertEqual(self.stop_with({"copilot": BLOCKER(rel)}), {})
+        return self.reviewed(rel)
+
+    def test_a_subagent_command_running_across_stop_and_prompt_is_reviewed(self):
+        self.prompt()
+        self.write(self.p("first.py"), FEATURE)
+        payload = self.claude("PreToolUse", tool_name="Bash", tool_input={"command": "make"}, tool_use_id="t2",
+                              agent_id="a1")
+        self.run_hook("claude", "x", payload)
+        self.stop_with(running=[self.AGENT])
+        self.put("late.py")
+        self.prompt()
+        self.run_hook("claude", "x", {**payload, "hook_event_name": "PostToolUse", "tool_response": {}})
+        self.stop_with()
+        self.assertTrue(self.reviewed("late.py"))
+        self.assertFalse(self.edit_between_turns())
+
+    def test_a_background_command_writing_after_stop_is_reviewed_as_a_suggestion(self):
+        self.prompt()
+        self.write(self.p("first.py"), FEATURE)
+        self.background()
+        self.stop_with(running=[self.SHELL])
+        self.put("late.py")
+        self.prompt()
+        self.assertEqual(self.stop_with({"copilot": BLOCKER("late.py")}), {})
+        self.assertTrue(self.reviewed("late.py"))
+        self.assertFalse(self.edit_between_turns())      # the job ended before that Stop: nothing keeps the baseline
+
+    def test_a_background_commands_writes_survive_an_interrupted_turn(self):
+        self.prompt()
+        self.background()
+        self.stop_with(running=[self.SHELL])
+        self.put("late.py")
+        self.prompt()                                    # interrupted: no Stop
+        self.prompt()
+        self.stop_with()
+        self.assertTrue(self.reviewed("late.py"))
+
+    def test_a_background_command_outliving_several_turns_is_reviewed(self):
+        self.prompt()
+        self.background()
+        for _ in range(2):
+            self.stop_with(running=[self.SHELL])
+            self.prompt()
+        self.stop_with(running=[self.SHELL])
+        self.put("late.py")
+        self.prompt()
+        self.stop_with()
+        self.assertTrue(self.reviewed("late.py"))
+
+    def test_a_job_ending_before_a_stop_that_keeps_the_review_point_is_still_reviewed(self):
+        self.prompt()
+        self.background()
+        self.stop_with(running=[self.SHELL])
+        self.put("late.py")
+        self.prompt()
+
+        def all_fail(jobs, cfg, cwd, run_dir, deadline, on_done=None):
+            out = {r: ({"reviewer": r, "ok": False, "duration": 1, "error": "boom"}, None) for r in jobs}
+            for r, (meta, _) in out.items():
+                on_done(r, meta)
+            return out
+        with mock.patch.object(runner, "run_all", all_fail):
+            self.stop(background_tasks=[])
+        self.prompt()
+        self.stop_with()
+        self.assertTrue(self.reviewed("late.py"))
+
+    def test_a_subagents_background_command_lasts_as_long_as_an_agent_runs(self):
+        self.prompt()
+        self.background(agent_id="a1")
+        self.stop_with(running=[self.AGENT])             # the list names the agent, not its command
+        self.put("late.py")
+        self.prompt()
+        self.stop_with()
+        self.assertTrue(self.reviewed("late.py"))
+        self.assertFalse(self.edit_between_turns())
+
+    def test_with_no_agent_left_a_subagents_command_holds_nothing(self):
+        for pending in (False, True):                    # Claude Code kills its command, or it was interrupted mid-call
+            with self.subTest(pending=pending):
+                self.unrig()
+                self.setUp()
+                self.prompt()
+                if pending:
+                    self.run_hook("claude", "x", self.claude("PreToolUse", tool_name="Bash", tool_use_id="t2",
+                                                             tool_input={"command": "make"}, agent_id="a1"))
+                else:
+                    self.background(agent_id="a1")
+                self.stop_with()
+                self.assertFalse(self.edit_between_turns())
+
+    def test_a_stop_that_lists_no_tasks_field_ends_no_job(self):
+        self.prompt()
+        self.background()
+        self.stop_with(running=None)
+        self.put("late.py")
+        self.prompt()
+        self.stop_with(running=None)
+        self.assertTrue(self.reviewed("late.py"))
+
+    def test_a_job_past_the_day_limit_holds_nothing_in_an_idle_session(self):
+        self.prompt()
+        self.background()
+        self.stop_with(running=None)
+        f = state.path("ledger", "claude-sess1.json")
+        d = state.read_json(f)
+        old = time.time() - ledger.TTL - 60
+        state.write_json(f, {**d, "jobs": [{**j, "t0": old} for j in d["jobs"]]})
+        self.assertFalse(self.edit_between_turns())
+
+    def test_an_abandoned_main_agent_call_does_not_hold_the_baseline_past_a_stop(self):
+        self.prompt()
+        self.run_hook("claude", "x", self.claude("PreToolUse", tool_name="Bash", tool_use_id="t2",
+                                                 tool_input={"command": "make"}))
+        self.write(self.p("first.py"), FEATURE)
+        self.stop_with(running=None)
+        self.assertFalse(self.edit_between_turns())
+
+    def test_a_command_that_wrote_nothing_does_not_hold_the_baseline_past_a_stop(self):
+        for large in (False, True):                      # a finished background command; a call too costly to snapshot
+            with self.subTest(large=large):
+                if large:
+                    self.large_repo()
+                self.prompt()
+                self.bash("t1") if large else self.background()
+                self.stop_with()
+                self.assertFalse(self.edit_between_turns())
+
+    def test_nor_does_it_while_a_suggestion_is_open(self):
+        for large in (False, True):
+            with self.subTest(large=large):
+                self.unrig()
+                self.setUp()
+                if large:
+                    self.large_repo()
+                self.prompt()
+                self.put("old.py")
+                self.assertEqual(self.stop_with({"copilot": BLOCKER("old.py")}), {})
+                self.prompt()
+                self.bash("t1") if large else self.background()
+                self.stop_with()
+                self.assertFalse(self.edit_between_turns())
+                [open_issue] = state.read_json(state.path("sessions", "claude-sess1.json"))["prior"]
+                self.assertEqual((open_issue["file"], open_issue["gate"]), ("old.py", "advise"))
+
+    def test_a_mode_only_change_does_not_hold_the_baseline_past_a_stop(self):
+        self.prompt()
+        self.background(act=lambda: os.chmod(self.p("a.py"), 0o755))
+        self.stop_with()
+        self.assertFalse(self.edit_between_turns())
+
+    def test_a_failed_snapshot_does_not_lose_the_background_command(self):
+        real = ledger._timed_snapshot
+        for fail_on in (1, 2):                           # in Pre: no call on record; in Post: the call stays open
+            with self.subTest(fail_on=fail_on):
+                self.unrig()
+                self.setUp()
+                self.prompt()
+                self.write(self.p("first.py"), FEATURE)
+                calls = []
+
+                def flaky(repo):
+                    calls.append(1)
+                    if len(calls) == fail_on:
+                        raise RuntimeError("git: index.lock")
+                    return real(repo)
+                with mock.patch.object(ledger, "_timed_snapshot", flaky):
+                    self.background()
+                self.assertGreaterEqual(len(calls), fail_on)
+                self.stop_with(running=[self.SHELL])
+                self.put("late.py")
+                self.prompt()
+                self.stop_with()
+                self.assertTrue(self.reviewed("late.py"))
+
+    def test_in_a_large_repo_a_subagent_command_after_stop_is_reviewed_as_a_suggestion(self):
+        self.large_repo()
+        self.prompt()
+        self.write(self.p("first.py"), FEATURE)
+        self.stop_with(running=[self.AGENT])
+        self.bash("t2", lambda: self.put("late.py"), agent_id="a1")
+        self.prompt()
+        self.assertEqual(self.stop_with({"copilot": BLOCKER("late.py")}), {})
+        self.assertTrue(self.reviewed("late.py"))
+
+    def test_in_a_large_repo_only_a_recorded_write_blocks(self):
+        self.large_repo()
+        self.prompt()
+        self.bash("t1")
+        self.write(self.p("mine.py"), FEATURE, call="t2")
+        self.put("editor.py")
+        both = {"verdict": "changes_requested", "summary": "", "findings": [
+            finding(sev="blocker", file="mine.py", line=2, claim="mine is broken"),
+            finding(sev="blocker", file="editor.py", line=2, claim="editor is broken")]}
+        out = self.stop_with({"copilot": both})
+        self.assertEqual(out.get("decision"), "block")
+        blocking, suggestions = out["reason"].split("Not blocking; fix when convenient")
+        self.assertIn("mine is broken", blocking)
+        self.assertNotIn("editor is broken", blocking)
+        self.assertIn("editor is broken", suggestions)
+        self.assertEqual((self.shadow()["fallback"], self.shadow()["skipped"]), (False, 1))
+        out = self.stop_with({r: BLOCKER("editor.py") for r in ("copilot", "agy")})       # a rebuttal of the whole turn
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(out, {})
+
+    def test_in_a_large_repo_a_background_command_writing_in_a_later_turn_is_a_suggestion(self):
+        self.large_repo()
+        self.prompt()
+        self.background()
+        self.stop_with(running=[self.SHELL])
+        self.prompt()
+        self.put("late.py")
+        self.assertEqual(self.stop_with({"copilot": BLOCKER("late.py")}), {})
+        self.assertTrue(self.reviewed("late.py"))
+
+
 class GitFailure(Session, unittest.TestCase):
     def test_a_write_whose_hooks_both_failed_still_blocks(self):
         self.prompt()
@@ -676,6 +925,14 @@ class Journal(unittest.TestCase):
 
 
 class Parse(unittest.TestCase):
+    def test_a_tool_response_that_is_not_an_object_names_no_task(self):
+        for response in ("done", None, [], {"backgroundTaskId": None}):
+            ev = adapters.parse("codex", "x", {
+                "hook_event_name": "PostToolUse", "session_id": "s", "turn_id": "t", "cwd": "/", "tool_name": "Bash",
+                "tool_use_id": "c", "tool_input": {"command": "ls"}, "tool_response": response,
+                "transcript_path": "/Users/u/.codex/sessions/x.jsonl"})
+            self.assertIsNone(ev.call["task"])
+
     def test_captured_subagent_calls_pair_pre_and_post_by_call_id(self):
         sides = {}
         for line in (FIX / "subagents" / "claude-subagents.jsonl").read_text().splitlines():

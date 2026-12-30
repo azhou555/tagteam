@@ -768,11 +768,11 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
 - [x] The rule uses exactly reps 1-3 of A and B on codex, and the manifest pins the settings that shape a prompt.
 - [ ] Full run not done: `docs/review-quality.md` has no results yet.
 
-## Late writes (plan, 2026-12-29): awaiting go-ahead
+## Late writes (built 2026-12-30)
 Plan: docs/plans/2026-12-29-late-writes.md
 
 - [x] Separate fix: a git config read that fails once in a canary doesn't latch a reviewer
-- [ ] Ledger: jobs for `run_in_background`, ended by their `<task-notification>`, kept until reviewed
-- [ ] `unreviewed`: subagent pending calls, open jobs, skipped calls
-- [ ] After a skipped call, only files the ledger proves own can block (replaces the "all own" fallback there)
-- [ ] Tests A, B, C and the large-repo edit; one live run
+- [x] Ledger: a job per background command, ended by the first Stop that doesn't list it, kept until reviewed
+- [x] `unreviewed`: subagent pending calls, open jobs, skipped calls
+- [x] After a skipped call, only files the ledger proves own can block (replaces the "all own" fallback there)
+- [x] Tests A, B, C and the large-repo edit; three live runs for the payloads
