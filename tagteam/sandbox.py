@@ -311,7 +311,8 @@ class Watch:
         self.unchecked = False
         if repo:
             try:
-                self.git, self.refs = _shared(repo), _refs(repo)
+                self.git = _shared(repo)
+                self.refs = _refs(repo)              # apart: if this fails, the config and hooks are still compared
             except UNCHECKABLE as e:
                 self.unchecked = True
                 state.log("git state not watched", repo=repo, error=repr(e))
@@ -325,6 +326,7 @@ class Watch:
             if self.git is not None:
                 out["git"], out["repo"]["config"], complete = _shared_delta(self.git, _shared(self.repo))
                 self.unchecked |= not complete
+            if self.refs is not None:
                 refs = _refs(self.repo)
                 out["repo"]["refs"] = sorted(k for k in set(refs) | set(self.refs) if refs.get(k) != self.refs.get(k))
             if self.tree:

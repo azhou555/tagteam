@@ -725,7 +725,8 @@ class CanaryInRepo(Rig, unittest.TestCase):
         with open(os.path.join(self.repo, ".git/packed-refs"), "wb") as f:
             f.write(f"{head} refs/heads/Jos".encode() + b"\xe9\n")
         watch = sandbox.Watch(self.repo, None)
-        watch.after()
+        git(self.repo, "config", "core.pager", "x")
+        self.assertEqual(watch.after()["git"], ["+core.pager=x"])        # the config was still compared
         self.assertTrue(watch.unchecked)
 
     def test_no_hooks_dir_is_a_finished_check(self):
