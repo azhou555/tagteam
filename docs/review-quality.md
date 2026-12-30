@@ -12,7 +12,7 @@ Variant B ships as a follow-up proposal when all three conditions hold for codex
 2. That gain is larger than the rep-to-rep spread of A and larger than the spread of B. The spread is the largest catch count minus the smallest catch count across the reps of one arm.
 3. The mean number of other findings per case for B is at most 1.5 times the mean for A.
 
-The report evaluates the rule only when every case has a finished, fully judged review in reps 1 to 3 of both codex arms, and it uses only those reps. Otherwise it says how many are complete. The first run also pins the review settings, this script and the tagteam code that shape a prompt, so a later arm cannot run with a different diff budget or number of checks. If `cases.json` changed after the replay, or no settings were pinned, the report gives no decision. A rerun retries the reviews that hit a usage limit and keeps every other result.
+The report evaluates the rule only when every case has a finished, fully judged review in reps 1 to 3 of both codex arms, and it uses only those reps. Otherwise it says how many are complete. The first run also pins the review settings, this script and the tagteam code that shape a prompt, so a later arm cannot run with a different diff budget or number of checks. If `cases.json` changed after the replay, or no settings were pinned, the report gives no decision. Each run also checks that every prompt is the one the experiment began with, since git's own settings can change a diff. A rerun retries the reviews that hit a usage limit and keeps every other result.
 
 The rule was set for about 20 cases. An earlier rubric replay had a same-variant spread of 8 versus 12 to 13 findings, so each codex arm runs 3 reps.
 

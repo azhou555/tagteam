@@ -304,7 +304,14 @@ def run(out, variant, reps, agent, limit, jobs):
     for c in intros:
         repo = scratch_repo(out, c["intro"])
         trees[c["intro"]] = (repo, changes.git(repo, "rev-parse", f"{c['intro']}^{{tree}}").strip())
-        state.write_json(out / c["intro"][:7] / "tree.json", {"intro": c["intro"], "tree": trees[c["intro"]][1]})
+        # The code fingerprint can't see what git's own settings do to a diff, so every arm's prompt is pinned too.
+        p = out / c["intro"][:7] / "tree.json"
+        pinned = (state.read_json(p) or {}).get("prompts") or {}
+        prompts = {f"{v}-{agent}": hashlib.sha256(prompt_for(c, v, agent, "CHECKOUT", cfg, repo).encode()).hexdigest()
+                   for v in "ABC"}
+        if any(pinned.get(k, h) != h for k, h in prompts.items()):
+            sys.exit(f"{c['intro'][:7]}'s prompts differ from the ones this experiment began with; use a fresh OUT")
+        state.write_json(p, {"intro": c["intro"], "tree": trees[c["intro"]][1], "prompts": {**pinned, **prompts}})
     quota_run = {"lock": threading.Lock(), "streak": 0, "stop": False}
     slots = [f"{variant}-{agent}-{r}" for r in range(1, reps + 1)]
     with cf.ThreadPoolExecutor(jobs) as ex:
