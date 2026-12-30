@@ -99,6 +99,8 @@ class Breaker(unittest.TestCase):
 
     def test_runner_reports_failures(self):
         class R:
+            reads = None
+
             def argv(self, *a):
                 return ["x"], None, None
 

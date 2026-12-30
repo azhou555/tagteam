@@ -25,11 +25,12 @@ class Registry(unittest.TestCase):
     def test_argv_unchanged(self):
         opts = {"model": "m"}
         want = {
-            "claude": (["claude", "-p", "--output-format", "json", "--json-schema", resources.text("findings.schema.json"),
+            "claude": (["claude", "-p", "--output-format", "stream-json", "--verbose", "--json-schema",
+                        resources.text("findings.schema.json"),
                         "--permission-mode", "plan", "--disallowedTools", "Write", "Edit", "NotebookEdit",
                         "--setting-sources", "user", "--model", "m"], "P", None),
             "codex": (["codex", "exec", "-s", "read-only", "-c", 'approval_policy="never"', "--skip-git-repo-check",
-                       "--output-schema", SCHEMA, "-o", "/w/out.json", "-m", "m", "-"], "P", "/w/out.json"),
+                       "--json", "--output-schema", SCHEMA, "-o", "/w/out.json", "-m", "m", "-"], "P", "/w/out.json"),
             "copilot": (["copilot", "-p", "P", "-s", "--no-ask-user", "--allow-all-tools", "--deny-tool", "write",
                          "--deny-tool", "shell", "--usage-output-file", "/w/usage.json", "--model", "m"], None, None),
             "agy": (["agy", "-p", AGY_P, "--mode", "plan", "--output-format", "json", "--json-schema", SCHEMA,

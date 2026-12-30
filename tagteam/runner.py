@@ -100,6 +100,15 @@ def _spawn(argv, stdin, cwd, timeout):
         return stdout, stderr, proc.returncode, True
 
 
+def _write_reads(workdir, reads, cwd):
+    """reads.json: the files the reviewer's tool calls opened, repo-relative inside its checkout, else ~-relative."""
+    root = os.path.realpath(cwd)
+    real = sorted({os.path.realpath(p) for p in reads["paths"]})
+    inside = [os.path.relpath(p, root) for p in real if p.startswith(root + os.sep)]
+    state.write_json(os.path.join(workdir, "reads.json"), {
+        "calls": reads["calls"], "files": inside, "outside": [_tilde(p) for p in real if not p.startswith(root + os.sep)]})
+
+
 def run_one(agent, cfg, prompt, cwd, deadline, run_dir):
     workdir = tempfile.mkdtemp(prefix=f"{agent}-", dir=run_dir)
     with open(os.path.join(workdir, "prompt.txt"), "w") as f:     # what the reviewer saw, for replaying rubric changes
@@ -125,6 +134,11 @@ def run_one(agent, cfg, prompt, cwd, deadline, run_dir):
         usage = {}
     if usage:
         rec["usage"] = usage
+    if reviewer.reads:                               # while the checkout still exists: paths are checked against it
+        try:
+            _write_reads(workdir, reviewer.reads(stdout, cwd), cwd)
+        except Exception as e:                       # like usage: best-effort, never fails a review
+            state.log("reads parse failed", reviewer=agent, error=repr(e))
     if "premium_requests" in usage:
         rec["cost"] = usage["premium_requests"]       # quota.py's 30d premium-request tally reads this
     if result is not None:
