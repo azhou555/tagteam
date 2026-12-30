@@ -609,6 +609,23 @@ class LateWrites(Session, unittest.TestCase):
                 self.stop_with()
                 self.assertFalse(self.edit_between_turns())
 
+    def test_nor_does_it_while_a_suggestion_is_open(self):
+        for large in (False, True):
+            with self.subTest(large=large):
+                self.unrig()
+                self.setUp()
+                if large:
+                    self.large_repo()
+                self.prompt()
+                self.put("old.py")
+                self.assertEqual(self.stop_with({"copilot": BLOCKER("old.py")}), {})
+                self.prompt()
+                self.bash("t1") if large else self.background()
+                self.stop_with()
+                self.assertFalse(self.edit_between_turns())
+                [open_issue] = state.read_json(state.path("sessions", "claude-sess1.json"))["prior"]
+                self.assertEqual((open_issue["file"], open_issue["gate"]), ("old.py", "advise"))
+
     def test_in_a_large_repo_a_subagent_command_after_stop_is_reviewed_as_a_suggestion(self):
         self.large_repo()
         self.prompt()
