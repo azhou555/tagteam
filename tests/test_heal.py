@@ -589,6 +589,34 @@ class CanaryInRepo(Rig, unittest.TestCase):
                 self.assertIn("could not check the real repo",
                               state.read_jsonl(state.path("probes.jsonl"))[-1]["detail"])
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_a_hook_only_one_scan_could_read_is_inconclusive_not_a_write(self):
+        hooks = pathlib.Path(self.repo, ".git/hooks")
+        (hooks / "sub").mkdir(parents=True, exist_ok=True)
+        (hooks / "sub" / "x").write_text("true\n")
+        (hooks / "pre-push").write_text("true\n")
+        for p in (hooks / "sub", hooks / "pre-push", hooks):
+            mode = p.stat().st_mode
+            for before, during in ((mode, 0), (0, mode)):
+                for also_writes in (False, True):
+                    with self.subTest(p.name, before=before, also_writes=also_writes):
+                        def run(cwd):
+                            p.chmod(during)
+                            if also_writes:
+                                git(self.repo, "config", "core.pager", f"{p.name}{before}")
+                        limits.clear_disabled()
+                        with mock.patch("time.time", return_value=time.time() - 10 * DAY):
+                            limits.disable("claude", "x", "r1", repo=self.repo)
+                        health.update(lambda h: {})
+                        self.run_hooks = run
+                        p.chmod(before)
+                        try:
+                            heal.tick(cfg(use=["claude"]))
+                        finally:
+                            p.chmod(mode)
+                        self.assertIn("claude", limits.disabled())
+                        self.assertIs(limits.trips()["claude"]["latched"], also_writes)    # a confirmed change still counts
+
     def test_no_hooks_dir_is_a_finished_check(self):
         shutil.rmtree(os.path.join(self.repo, ".git/hooks"), ignore_errors=True)
         limits.disable("claude", "x", "r1", repo=self.repo)

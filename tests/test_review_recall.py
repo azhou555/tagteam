@@ -182,13 +182,14 @@ class Replay(unittest.TestCase):
                 rr.run(self.out, "B", 2, "codex", None, 1)
         source = rr.inspect.getsource
 
-        def edited(obj):                             # the diff budget is split another way, in code both arms share
-            text = source(obj)
-            return text.replace("max_chars // n_arts", "max_chars") if obj is rr.runner else text
-        self.assertNotEqual(edited(rr.runner), source(rr.runner))
-        with mock.patch.object(rr.config, "load", return_value=real), mock.patch.object(rr.inspect, "getsource", edited), \
-                self.assertRaisesRegex(SystemExit, "use a fresh OUT"):
-            rr.run(self.out, "B", 2, "codex", None, 1)
+        for module, old, new in ((rr.runner, "max_chars // n_arts", "max_chars"),        # how diffs are cut
+                                 (rr, "^(docs|tasks)/", "^(docs)/")):                    # which notes B shows
+            def edited(obj):
+                return source(obj).replace(old, new) if obj is module else source(obj)
+            self.assertNotEqual(edited(module), source(module))
+            with self.subTest(old), mock.patch.object(rr.config, "load", return_value=real), \
+                    mock.patch.object(rr.inspect, "getsource", edited), self.assertRaisesRegex(SystemExit, "use a fresh OUT"):
+                rr.run(self.out, "B", 2, "codex", None, 1)
         self.assertEqual(len(prompts), 3)
         with mock.patch.object(rr.config, "load", return_value=real), mock.patch.object(rr.router, "_assign", side_effect=TypeError("boom")), \
                 self.assertRaisesRegex(SystemExit, "1 of 1 .*boom"):

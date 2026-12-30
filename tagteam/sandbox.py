@@ -222,21 +222,24 @@ def _config(path):
 
 def _git_files(repo):
     """The shared git dir's config entries and hook digests: what a sandboxed `git config` or hook install
-    changes. Returns ({config entry or hook path: digest-or-True}, branch tracking entries, whether every hook could
-    be read)."""
+    changes. Returns ({config entry or hook path: digest-or-True}, branch tracking entries, hook paths it
+    couldn't read)."""
     common = _common_dir(repo)
     risky, tracking = _config(os.path.join(common, "config"))
     out = dict.fromkeys(risky, True)
-    unread = []
-    for root, _, files in os.walk(os.path.join(common, "hooks"), onerror=unread.append):
+    hooks, unread = os.path.join(common, "hooks"), []
+
+    def missed(e):
+        if not isinstance(e, FileNotFoundError):     # no hooks dir: nothing to read
+            unread.append(e.filename or hooks)
+    for root, _, files in os.walk(hooks, onerror=missed):
         for p in (os.path.join(root, f) for f in files):
             out[p] = changes.file_digest(p)
             if out[p] is None and os.path.exists(p):
                 unread.append(p)
-    unread = [e for e in unread if not isinstance(e, FileNotFoundError)]         # no hooks dir: nothing to read
     if unread:
-        state.log("git hooks not fully read", repo=repo, unread=[str(e) for e in unread[:5]])
-    return out, tracking, not unread
+        state.log("git hooks not fully read", repo=repo, unread=unread[:5])
+    return out, tracking, unread
 
 
 def _delta(old, new):
@@ -278,11 +281,11 @@ class Watch:
         self.repo, self.tree = repo, tree
         self.outside = {p: changes.file_digest(p) for p in outside_paths}
         self.git = self.tracking = self.refs = None
-        self.unchecked = False
+        self.unchecked, self.unread = False, []
         if repo:
             try:
-                (self.git, self.tracking, read_all), self.refs = _git_files(repo), _refs(repo)
-                self.unchecked = not read_all
+                (self.git, self.tracking, self.unread), self.refs = _git_files(repo), _refs(repo)
+                self.unchecked = bool(self.unread)
             except (RuntimeError, OSError) as e:
                 self.unchecked = True
                 state.log("git state not watched", repo=repo, error=repr(e))
@@ -294,9 +297,11 @@ class Watch:
             return out
         try:
             if self.git is not None:
-                now, tracking, read_all = _git_files(self.repo)
-                self.unchecked |= not read_all
-                out["git"] = _delta(self.git, now)
+                now, tracking, unread = _git_files(self.repo)
+                self.unchecked |= bool(unread)
+                unread = {*self.unread, *unread}     # missing from one scan, so a difference there proves nothing
+                out["git"] = _delta(*({k: v for k, v in m.items() if not any(
+                    k == u or k.startswith(u + os.sep) for u in unread)} for m in (self.git, now)))
                 out["repo"]["config"] = _delta(dict.fromkeys(self.tracking, True), dict.fromkeys(tracking, True))
                 refs = _refs(self.repo)
                 out["repo"]["refs"] = sorted(k for k in set(refs) | set(self.refs) if refs.get(k) != self.refs.get(k))
