@@ -249,9 +249,12 @@ def _cases(out, limit=None):
     return cases[:limit] if limit else cases, hashlib.sha256(raw).hexdigest()
 
 
+PROMPT_CODE = (runner, router, classify, changes)       # with this script, all that builds a prompt: whole files, helpers included
+
+
 def _manifest(digest, cfg):
     """The inputs every arm shares; a resume that changes any of them stops (rubric_eval._pin)."""
-    code = inspect.getsource(prompt_for) + inspect.getsource(background) + HISTORY_HEAD + DOCS_HEAD
+    code = "".join(map(inspect.getsource, (sys.modules[__name__], *PROMPT_CODE)))
     return {"cases": digest, "reviewers": {a: {"model": m} for a, m in MODELS.items()}, "deadline_s": DEADLINE,
             "settings": {k: cfg[k] for k in ("review", "classify")},     # ignore rules, checks per change, diff budget
             "rubrics": hashlib.sha256(json.dumps(runner.RUBRICS, sort_keys=True).encode()).hexdigest(),
