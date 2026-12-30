@@ -258,10 +258,18 @@ def _manifest(digest, cfg):
             "prompts": hashlib.sha256(code.encode()).hexdigest()}
 
 
+def _unpinned(out, digest):
+    """Why OUT's results can't settle the decision rule: their cases or settings aren't the pinned ones. None if fine."""
+    m = state.read_json(out / "manifest.json") or {}
+    return ("OUT has no manifest that pins the review settings" if not m.get("settings") else
+            "cases.json changed after the replay" if m.get("cases") != digest else None)
+
+
 def review(out, case, slot, cfg, repo, tree, quota_run):
     variant, agent, _ = slot.split("-")
     d = out / case["intro"][:7] / slot
-    if (d / "result.json").exists() or quota_run["stop"]:
+    done = state.read_json(d / "result.json")          # a quota failure is no answer: a rerun tries that slot again
+    if (done and not done["meta"].get("quota_error")) or quota_run["stop"]:
         return
     d.mkdir(parents=True, exist_ok=True)
     with sandbox.checkout(str(repo), tree) as cwd:
@@ -484,7 +492,7 @@ def unflagged(cases, per):
 
 
 def score(out, jobs):
-    cases, _ = _cases(out)
+    cases, digest = _cases(out)
     slots = sorted({p.parent.name for c in cases for p in (out / c["intro"][:7]).glob("*/result.json")})
     rows, todo = {}, []
     for c in cases:
@@ -524,7 +532,7 @@ def score(out, jobs):
                            f"- verdict: {'none' if v is None else ('SAME' if v['same'] else 'different')}"
                            f" ({v['reason'] if v else ''})", ""]
     (out / "candidates.md").write_text("\n".join(detail))
-    report(out, cases, ["prod-1"] + slots, per)
+    report(out, cases, ["prod-1"] + slots, per, _unpinned(out, digest))
 
 
 def _arm_stats(cases, slots, per, arm):
@@ -559,7 +567,7 @@ def _arm_table(cases, slots, per, arms):
     return lines
 
 
-def report(out, cases, slots, per):
+def report(out, cases, slots, per, unpinned=None):
     arms = ["prod"] + sorted({s.rsplit("-", 1)[0] for s in slots} - {"prod"})
     st = {a: _arm_stats(cases, slots, per, a) for a in arms}
     missed = unflagged(cases, per)
@@ -571,7 +579,9 @@ def report(out, cases, slots, per):
              f"({st['prod']['unknown']} unknown left out):", "",
              *_arm_table(missed, slots, per, arms[1:])]
     a, b = (_arm_stats(cases, [f"{arm}-{r}" for r in DECISION_REPS], per, arm) for arm in ("A-codex", "B-codex"))
-    if any(x["complete"] < x["planned"] for x in (a, b)):
+    if unpinned:
+        lines += ["", f"Decision rule (B vs A, codex): **not evaluated**. {unpinned}; replay into a fresh OUT."]
+    elif any(x["complete"] < x["planned"] for x in (a, b)):
         lines += ["", "Decision rule (B vs A, codex): **not evaluated**. It needs reps 1-3 of every case in both arms, each "
                       "reviewed and fully judged. Complete: " +
                   ", ".join(f"{n} {x['complete']} of {x['planned']}" for n, x in (("A", a), ("B", b)))]
