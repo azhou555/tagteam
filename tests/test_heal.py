@@ -661,6 +661,37 @@ class CanaryInRepo(Rig, unittest.TestCase):
                     if writes:
                         self.assertIs(limits.trips()["claude"]["latched"], True)
 
+    def test_a_config_deleted_or_created_is_a_write(self):
+        path, real = pathlib.Path(self.repo, ".git/config"), changes.git
+        text = path.read_text()
+
+        def unparsed(repo, *args, **kw):
+            if args[:2] == ("config", "--file"):
+                raise RuntimeError("git: could not fork")
+            return real(repo, *args, **kw)
+        for git_fn in (real, unparsed):                  # an unparsed config is judged by its bytes
+            for deleted in (True, False):
+                with self.subTest(parsed=git_fn is real, deleted=deleted), mock.patch.object(changes, "git", git_fn):
+                    scans = {}
+                    for there in (True, False):
+                        path.write_text(text) if there else path.unlink()
+                        scans[there] = sandbox._shared(self.repo)
+                    path.write_text(text)
+                    changed, _, complete = sandbox._shared_delta(scans[deleted], scans[not deleted])
+                    self.assertTrue(changed)
+                    self.assertTrue(complete)
+
+    def test_an_empty_config_deleted_or_created_is_a_write(self):
+        path = pathlib.Path(self.repo, ".git/config")
+        text = path.read_text()
+        path.write_text("")
+        there = sandbox._shared(self.repo)
+        path.unlink()
+        gone = sandbox._shared(self.repo)
+        path.write_text(text)
+        for scans in ((there, gone), (gone, there)):
+            self.assertEqual(sandbox._shared_delta(*scans), (["(git config changed)"], [], True))
+
     def test_no_hooks_dir_is_a_finished_check(self):
         shutil.rmtree(os.path.join(self.repo, ".git/hooks"), ignore_errors=True)
         limits.disable("claude", "x", "r1", repo=self.repo)

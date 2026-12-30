@@ -261,14 +261,26 @@ def _manifest(digest, cfg):
             "prompts": hashlib.sha256(code.encode()).hexdigest()}
 
 
-def _unpinned(out, digest):
-    """Why OUT's results can't settle the decision rule: their cases or settings aren't the pinned ones. None if fine."""
+def _unpinned(out, digest, cases):
+    """Why OUT's results can't settle the decision rule: their cases, settings or prompts aren't the pinned ones. None
+    if fine."""
     m = state.read_json(out / "manifest.json") or {}
+
+    def strays(intro):
+        pins = (state.read_json(out / intro[:7] / "tree.json") or {}).get("prompts") or {}
+        saved = {(arm, r): state.read_json(out / intro[:7] / f"{arm}-{r}" / "result.json")
+                 for arm in ("A-codex", "B-codex") for r in DECISION_REPS}
+        return any(s and (not s.get("prompt") or s["prompt"] != pins.get(arm)) for (arm, _), s in saved.items())
     return ("OUT has no manifest that pins the review settings" if not m.get("settings") else
-            "cases.json changed after the replay" if m.get("cases") != digest else None)
+            "cases.json changed after the replay" if m.get("cases") != digest else
+            "a review's prompt was not checked against its pin" if any(strays(c["intro"]) for c in cases) else None)
 
 
-def review(out, case, slot, cfg, repo, tree, quota_run):
+def _prompt_hash(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def review(out, case, slot, cfg, repo, tree, pinned, quota_run):
     variant, agent, _ = slot.split("-")
     d = out / case["intro"][:7] / slot
     done = state.read_json(d / "result.json")          # a quota failure is no answer: a rerun tries that slot again
@@ -278,13 +290,16 @@ def review(out, case, slot, cfg, repo, tree, quota_run):
     with sandbox.checkout(str(repo), tree) as cwd:
         if not os.path.basename(cwd).startswith(sandbox.PREFIX):
             raise RuntimeError(f"no sandbox for {slot}; refusing to review in place")
-        rec, result = runner.run_one(agent, cfg, prompt_for(case, variant, agent, cwd, cfg, repo), cwd, DEADLINE, str(d))
+        prompt = prompt_for(case, variant, agent, cwd, cfg, repo)
+        if _prompt_hash(prompt.replace(cwd, "CHECKOUT")) != pinned:
+            raise RuntimeError(f"{case['intro'][:7]} {slot}: the prompt changed after it was pinned")
+        rec, result = runner.run_one(agent, cfg, prompt, cwd, DEADLINE, str(d))
         wrote = sandbox.dirty(cwd, tree)
         if result:
             core._unsandbox(result, cwd)
     work = max(d.glob(f"{agent}-*"), key=os.path.getmtime)
     state.write_json(d / "result.json", {"meta": rec, "result": result, "reads": state.read_json(work / "reads.json"),
-                                         "wrote": wrote, "work": work.name})
+                                         "wrote": wrote, "work": work.name, "prompt": pinned})
     with quota_run["lock"]:
         quota_run["streak"] = quota_run["streak"] + 1 if rec.get("quota_error") else 0
         if quota_run["streak"] >= QUOTA_STOP:
@@ -303,15 +318,15 @@ def run(out, variant, reps, agent, limit, jobs):
     trees = {}
     for c in intros:
         repo = scratch_repo(out, c["intro"])
-        trees[c["intro"]] = (repo, changes.git(repo, "rev-parse", f"{c['intro']}^{{tree}}").strip())
+        tree = changes.git(repo, "rev-parse", f"{c['intro']}^{{tree}}").strip()
         # The code fingerprint can't see what git's own settings do to a diff, so every arm's prompt is pinned too.
         p = out / c["intro"][:7] / "tree.json"
         pinned = (state.read_json(p) or {}).get("prompts") or {}
-        prompts = {f"{v}-{agent}": hashlib.sha256(prompt_for(c, v, agent, "CHECKOUT", cfg, repo).encode()).hexdigest()
-                   for v in "ABC"}
+        prompts = {f"{v}-{agent}": _prompt_hash(prompt_for(c, v, agent, "CHECKOUT", cfg, repo)) for v in "ABC"}
         if any(pinned.get(k, h) != h for k, h in prompts.items()):
             sys.exit(f"{c['intro'][:7]}'s prompts differ from the ones this experiment began with; use a fresh OUT")
-        state.write_json(p, {"intro": c["intro"], "tree": trees[c["intro"]][1], "prompts": {**pinned, **prompts}})
+        state.write_json(p, {"intro": c["intro"], "tree": tree, "prompts": {**pinned, **prompts}})
+        trees[c["intro"]] = (repo, tree, prompts[f"{variant}-{agent}"])
     quota_run = {"lock": threading.Lock(), "streak": 0, "stop": False}
     slots = [f"{variant}-{agent}-{r}" for r in range(1, reps + 1)]
     with cf.ThreadPoolExecutor(jobs) as ex:
@@ -542,7 +557,7 @@ def score(out, jobs):
                            f"- verdict: {'none' if v is None else ('SAME' if v['same'] else 'different')}"
                            f" ({v['reason'] if v else ''})", ""]
     (out / "candidates.md").write_text("\n".join(detail))
-    report(out, cases, ["prod-1"] + slots, per, _unpinned(out, digest))
+    report(out, cases, ["prod-1"] + slots, per, _unpinned(out, digest, cases))
 
 
 def _arm_stats(cases, slots, per, arm):
