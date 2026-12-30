@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from tests.helpers import ROOT  # isort: skip (sets TAGTEAM_HOME before tagteam imports)
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -121,6 +122,96 @@ class Production(unittest.TestCase):
         self.assertIs(judged["caught"], False)
         per = {("x", "prod-1"): rr.outcome(c, None, {}), ("y", "prod-1"): judged}
         self.assertEqual([k["id"] for k in rr.unflagged([c, {"id": "y"}], per)], ["y"])
+
+    def test_a_lost_snapshot_and_a_lookalike_path(self):
+        self.run_dir("gone", 25, {"action": "block"}, request={"snapshot": "0" * 40})
+        [f] = self.findings()
+        self.assertEqual((f["line_at_intro"], f["cand"]), (None, True))         # the judge decides
+        v = self.runs / self.records[0]["run_id"] / "verdict.json"
+        v.write_text(v.read_text().replace('"f.py"', '"my_f.py"'))
+        self.assertNotIn("cand", self.findings()[0])
+
+
+class Replay(unittest.TestCase):
+    """mine, run and score on a small repo; only the reviewer and judge processes are faked."""
+
+    def setUp(self):
+        self.repo = os.path.realpath(tempfile.mkdtemp())
+        self.out = pathlib.Path(tempfile.mkdtemp())
+        git(self.repo, "init", "-q", "-b", "main")
+        commit(self.repo, BODY, "base", 1000)
+        self.intro = commit(self.repo, BODY[:4] + ["    value_5 = compute_step_5(value_3)"] + BODY[5:], "intro", 2000)
+        self.fix = commit(self.repo, BODY, "fix: step 5", 3000)
+        for p in (mock.patch.object(rr, "ROOT", pathlib.Path(self.repo)), mock.patch.object(rr, "print", create=True),
+                  mock.patch.object(rr, "REAL_RUNS", self.out / "none"),
+                  mock.patch.object(rr.router.harnesses, "detected", return_value={"codex", "claude"})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_only_removed_lines_are_blamed(self):
+        self.assertEqual(rr.removed_lines(self.fix), {"f.py": [5]})
+        inserted = commit(self.repo, BODY[:3] + EXTRA + BODY[3:], "fix: insert", 4000)
+        pathlib.Path(self.repo, "new.py").write_text("x = 1\n")
+        git(self.repo, "add", "new.py")
+        git(self.repo, "commit", "-q", "-m", "fix: new file")
+        self.assertEqual((rr.removed_lines(inserted), rr.removed_lines("HEAD")), ({}, {}))
+        rr.mine(self.out)
+        self.assertEqual([c["fix"] for c in json.loads((self.out / "cases.json").read_text())], [self.fix])
+
+    def test_run_sends_a_lone_reviewer_every_check_and_reports_a_crash(self):
+        rr.mine(self.out)
+        prompts = []
+
+        def run_one(agent, cfg, prompt, cwd, deadline, run_dir):
+            prompts.append(prompt)
+            pathlib.Path(run_dir, f"{agent}-x").mkdir()
+            return {"duration": 1}, {"findings": []}
+        real = rr.config.load()
+        real["review"]["per_change"]["small"] = 2
+        with mock.patch.object(rr.config, "load", return_value=real), mock.patch.object(rr.runner, "run_one", run_one):
+            for variant in "ABC":
+                rr.run(self.out, variant, 1, "codex", None, 1)
+        lens = rr.runner.RUBRICS["lens"]
+        self.assertEqual([[k for k in lens if lens[k] in p] for p in prompts], [["correctness", "tests"]] * 3)
+        self.assertEqual([rr.HISTORY_HEAD in p for p in prompts], [False, True, False])
+        with mock.patch.object(rr.router, "_assign", side_effect=TypeError("boom")), \
+                self.assertRaisesRegex(SystemExit, "1 of 1 .*boom"):
+            rr.run(self.out, "A", 1, "claude", None, 1)
+
+    def test_equal_findings_are_judged_once(self):
+        rr.mine(self.out)
+        f = {"severity": "major", "file": "f.py", "line": 5, "claim": "c", "evidence": "e", "suggested_fix": "s"}
+        for s, fix in (("A-codex-1", "s"), ("A-codex-2", "s"), ("B-codex-1", "other")):
+            rr.state.write_json(self.out / self.intro[:7] / s / "result.json", {
+                "meta": {"duration": 1}, "result": {"findings": [{**f, "suggested_fix": fix}]}, "reads": None, "work": "w"})
+        with mock.patch.object(rr, "judge", return_value={"same": True, "reason": ""}) as judge, \
+                mock.patch.object(rr, "production", return_value=None):
+            rr.score(self.out, 4)
+        self.assertEqual(judge.call_count, 2)
+        self.assertEqual((self.out / "candidates.md").read_text().count("SAME"), 3)
+
+    def test_the_decision_rule_needs_every_review_finished_and_judged(self):
+        cases = [{"id": str(i), "intro": "i", "intro_subject": "", "truth": []} for i in range(3)]
+        slots = [f"{v}-codex-{r}" for v in "AB" for r in (1, 2, 3)]
+
+        def ok(caught, unjudged=0):
+            return {"ok": True, "caught": caught, "unjudged": unjudged, "other": 1, "duration": 1}
+        full = {(c["id"], s): ok(s[0] == "B") for c in cases for s in slots}
+        full.update({(c["id"], "prod-1"): rr.outcome(c, None, {}) for c in cases})
+        failed = {"ok": False, "caught": None}
+
+        def report(per):
+            rr.report(self.out, cases, ["prod-1"] + slots, per)
+            return (self.out / "report.md").read_text()
+        self.assertIn("**fires**", report(full))
+        for gap in ({(c["id"], s): failed for c in cases for s in slots[:3]}, {("0", "A-codex-2"): failed},
+                    {("0", "B-codex-1"): ok(True, unjudged=1)}):
+            text = report({**full, **gap})
+            self.assertIn("**not evaluated**", text)
+            self.assertNotIn("fires**", text)
+
+    def test_out_is_found_after_flags_with_values(self):
+        self.assertEqual(rr.parse_args(["run", "--variant", "B", "OUT"]).out, pathlib.Path("OUT"))
 
 
 if __name__ == "__main__":

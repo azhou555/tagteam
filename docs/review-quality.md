@@ -12,6 +12,8 @@ Variant B ships as a follow-up proposal when all three conditions hold for codex
 2. That gain is larger than the rep-to-rep spread of A and larger than the spread of B. The spread is the largest catch count minus the smallest catch count across the reps of one arm.
 3. The mean number of other findings per case for B is at most 1.5 times the mean for A.
 
+The report evaluates the rule only when every case has a finished, fully judged review in all 3 reps of both arms. Otherwise it says how many are complete.
+
 The rule was set for about 20 cases. An earlier rubric replay had a same-variant spread of 8 versus 12 to 13 findings, so each codex arm runs 3 reps.
 
 ## Cases
@@ -31,7 +33,7 @@ A fix that only adds lines has no line to blame, so `mine` skips it. `OUT/skippe
 
 - The tree is the introducing commit's tree. It comes from a scratch bare repo that holds only that commit and its ancestors, so `git log --all` in the sandbox cannot show the later fix.
 - The sandbox and the reviewer process are tagteam's own: `sandbox.checkout` and `runner.run_one`. tagteam's state goes to `OUT/home`, never `~/.tagteam`.
-- The prompt is what `runner.build_prompt` sends one reviewer. The tasks come from `router._assign` with a one-reviewer pool, so the reviewer gets the first lens of each artifact kind, as it would in production.
+- The prompt is what `runner.build_prompt` sends one reviewer. The tasks come from `router._assign` with a one-reviewer pool, so the reviewer takes every check the change asks for, as a lone reviewer does in production.
 - Cases that share an introducing commit share its reviews.
 - The deadline is 600 seconds. Production allows 240 seconds including setup. The report counts the reviews that ran past 240 seconds instead of losing them.
 

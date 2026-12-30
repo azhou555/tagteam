@@ -757,3 +757,10 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
 - [x] #29 waited up to 5 s per file for pipes a diff driver's helper still held, so 13 files passed the 60 s setup limit
       and the review was skipped. `capped_diff` now takes what is in the pipes when git exits and waits for nothing else.
 - [x] Test: 13 files whose helpers hold both pipes. 66 s before; must stay under 15 s.
+
+## Review recall after the merge (2026-12-29)
+
+- [x] #31 merged a month-old branch cleanly, but `review_recall.py run` called `router._assign` with its old signature, so
+      no replay could start. Fixed, with tests that drive `mine`, `run` and `score`, not only their helpers.
+- [x] Insertion-only fixes are skipped, equal findings are judged once, and the decision rule waits for full coverage.
+- [ ] Full run not done: `docs/review-quality.md` has no results yet.

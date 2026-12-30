@@ -18,16 +18,27 @@ manifest, lock and resume rules are rubric_eval's. tagteam's own state goes to O
 `score` treats a finding as a candidate catch when its file matches a ground-truth hunk and its line is within 5
 lines of it, then asks a judge from the other vendor whether the finding names the defect the fix repaired.
 """
+import argparse
 import os
 import pathlib
 import sys
 
-_ARGS = [a for a in sys.argv[1:] if not a.startswith("-")]
-_HOME = pathlib.Path(_ARGS[1]).resolve() / "home" if len(_ARGS) > 1 else None
-if _HOME and __name__ == "__main__":   # before tagteam is imported: state.HOME is read once, at import
-    os.environ["TAGTEAM_HOME"] = str(_HOME)
 
-import argparse  # noqa: E402
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["mine", "run", "score"])
+    ap.add_argument("out", type=pathlib.Path)
+    ap.add_argument("--variant", choices=["A", "B", "C"], default="A")
+    ap.add_argument("--reps", type=int, default=1)
+    ap.add_argument("--agent", choices=["claude", "codex"], default="codex")
+    ap.add_argument("--limit", type=int, help="only the first N cases")
+    ap.add_argument("--jobs", type=int, default=4)
+    return ap.parse_args(argv)
+
+
+if __name__ == "__main__":   # before tagteam is imported: state.HOME is read once, at import
+    os.environ["TAGTEAM_HOME"] = str(parse_args().out.resolve() / "home")
+
 import collections  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
@@ -76,7 +87,8 @@ def removed_lines(fix):
             continue
         for m in HUNK.finditer(git("diff", "-U0", "--no-renames", f"{fix}^", fix, "--", path)):
             start, n = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
-            out.setdefault(path, []).extend(range(start, start + n))
+            if n:                # an insertion removes no line, and `git blame` with no range blames the whole file
+                out.setdefault(path, []).extend(range(start, start + n))
     return out
 
 
@@ -216,12 +228,12 @@ def background(case, repo):
 
 
 def prompt_for(case, variant, agent, cwd, cfg, repo):
-    """The prompt tagteam would send one reviewer for this commit's diff: the tasks a single-reviewer pool gets."""
+    """The prompt tagteam would send a lone reviewer (`run` lists only `agent`) for this commit's diff."""
     intro = case["intro"]
     groups = {}
     for a in classify.annotate(changes.diff_trees(repo, f"{intro}^", intro, cfg["review"]["ignore"]), cfg):
         groups.setdefault(a["kind"], []).append(a)
-    tasks = router._assign(groups, cfg, lambda kind, n: [agent], ())[agent]
+    tasks = router._assign(OTHER[agent], groups, cfg, lambda kind, n: [agent], ())[agent]
     text = runner.build_prompt(agent, OTHER[agent], cwd, "" if variant == "C" else case["request"], tasks,
                                cfg["review"]["max_diff_chars"])
     if variant == "B":
@@ -273,7 +285,7 @@ def run(out, variant, reps, agent, limit, jobs):
     cases, digest = _cases(out, limit)
     rubric_eval._pin(out, _manifest(digest))
     cfg = config.load()
-    cfg["reviewers"][agent] = {"model": MODELS[agent]}
+    cfg["reviewers"].update({"use": [agent], agent: {"model": MODELS[agent]}})
     intros = list({c["intro"]: c for c in reversed(cases)}.values())[::-1]     # cases sharing a commit share reviews
     trees = {}
     for c in intros:
@@ -284,11 +296,11 @@ def run(out, variant, reps, agent, limit, jobs):
     slots = [f"{variant}-{agent}-{r}" for r in range(1, reps + 1)]
     with cf.ThreadPoolExecutor(jobs) as ex:
         futs = [ex.submit(review, out, c, s, cfg, *trees[c["intro"]], quota_run) for s in slots for c in intros]
-        for f in cf.as_completed(futs):
-            if f.exception():
-                print("review failed:", repr(f.exception()), flush=True)
+        broken = [f.exception() for f in cf.as_completed(futs) if f.exception()]
     if quota_run["stop"]:
         print(f"stopped after {QUOTA_STOP} quota failures in a row; rerun the same command later to resume")
+    if broken:
+        sys.exit(f"{len(broken)} of {len(futs)} reviews crashed and saved nothing; the first: {broken[0]!r}")
 
 
 JUDGE_PROMPT = """Two items from one codebase follow. Note X is a remark someone wrote while reading an earlier
@@ -315,15 +327,18 @@ Change Y diff:
 Respond with ONLY a JSON object: {{"same_defect": true or false, "reason": "one sentence"}}"""
 
 
-def judge(out, case, f, who):
-    """{same, reason} from the other vendor, cached by finding; None when the judge gave no answer."""
-    key = hashlib.sha256(json.dumps([case["fix"], f["file"], f["line"], f["claim"], f["evidence"], who,
-                                     JUDGE_PROMPT]).encode()).hexdigest()[:24]
+def question(case, f, who):
+    """(judge, prompt): everything a judgment depends on, so equal questions share one answer."""
+    return who, JUDGE_PROMPT.format(file=f["file"], line=f["line"], claim=f["claim"], evidence=f["evidence"],
+                                    fix=f["suggested_fix"], message=case["fix_message"], diff=case["fix_diff"][:20000])
+
+
+def judge(out, who, text):
+    """{same, reason} from the other vendor, cached by question; None when the judge gave no answer."""
+    key = hashlib.sha256(json.dumps([MODELS[who], text]).encode()).hexdigest()[:24]
     p = out / "judgments" / f"{key}.json"
     if p.exists():
         return json.loads(p.read_text())
-    text = JUDGE_PROMPT.format(file=f["file"], line=f["line"], claim=f["claim"], evidence=f["evidence"],
-                               fix=f["suggested_fix"], message=case["fix_message"], diff=case["fix_diff"][:20000])
     cwd = tempfile.mkdtemp(prefix="notes-")
     if who == "claude":
         argv = ["claude", "-p", "--output-format", "json", "--tools", "", "--model", MODELS["claude"],
@@ -340,7 +355,7 @@ def judge(out, case, f, who):
             os.path.join(cwd, "answer.txt")) else None
     shutil.rmtree(cwd, ignore_errors=True)
     if not isinstance(answer, dict) or not isinstance(answer.get("same_defect"), bool):
-        print(f"judge {who} gave no answer for {case['id']}: {(stderr or stdout)[-300:]}", flush=True)
+        print(f"judge {who} gave no answer for {key}: {(stderr or stdout)[-300:]}", flush=True)
         return None
     v = {"same": answer["same_defect"], "reason": str(answer.get("reason") or ""), "judge": who}
     state.write_json(p, v)
@@ -387,7 +402,8 @@ def _snapshot(run_dir, repo, request):
     """The snapshot a real run reviewed: the id the run recorded, else the one tagteam-review commit that holds
     its saved prompt's added lines. None when git no longer has it or more than one matches equally well."""
     if request.get("snapshot"):
-        return request["snapshot"]
+        rev = f"{request['snapshot']}^{{commit}}"
+        return changes.git(repo, "rev-parse", "-q", "--verify", rev, check=False).strip() or None
     if run_dir not in _SNAPSHOTS:
         prompts = sorted(run_dir.glob("*/prompt.txt"))
         scores = rubric_eval.snapshot_scores({"repo": str(repo), "prompt": prompts[0].read_text()}) if prompts else []
@@ -427,7 +443,7 @@ def production(case, runs=REAL_RUNS, repo=MAIN_CHECKOUT):
             continue
         read += 1
         for f in (v.get("blocking") or []) + (v.get("suggestions") or []) + (v.get("advisory") or []):
-            hit = next((h["file"] for h in case["truth"] if str(f.get("file") or "").endswith(h["file"])), None)
+            hit = next((h["file"] for h in case["truth"] if f"/{f.get('file') or ''}".endswith("/" + h["file"])), None)
             f = {**f, "file": hit or f.get("file") or "", "by": f.get("reviewer") or "", "run": run_id}
             if hit:
                 snap = _snapshot(d, repo, request)
@@ -481,7 +497,10 @@ def score(out, jobs):
                 todo += [(c, f, OTHER[s.split("-")[1]]) for f in (r["result"] or {}).get("findings") or []
                          if candidate(c, f)]
     with cf.ThreadPoolExecutor(jobs) as ex:
-        verdicts = dict(zip([id(f) for _, f, _ in todo], ex.map(lambda t: judge(out, *t), todo)))
+        asked = {id(f): question(c, f, who) for c, f, who in todo}
+        unique = list(dict.fromkeys(asked.values()))       # two workers on one question would race on its cache file
+        answers = dict(zip(unique, ex.map(lambda q: judge(out, *q), unique)))
+    verdicts = {i: answers[q] for i, q in asked.items()}
     per = {}                     # (case, slot) -> outcome
     detail = ["# Candidate catches and verdicts", ""]
     for (cid, s), r in rows.items():
@@ -513,7 +532,8 @@ def _arm_stats(cases, slots, per, arm):
     done =[sum(per.get((c["id"], s), {}).get("ok", False) for c in cases) for s in reps]
     outs = [per[c["id"], s] for c in cases for s in reps if per.get((c["id"], s), {}).get("ok")]
     with_reads = [o for o in outs if "beyond" in o]
-    return {"reps": len(reps), "caught": caught, "unknown": unknown, "done": done, "mean": statistics.mean(caught) if caught else 0,
+    return {"reps": len(reps), "caught": caught, "unknown": unknown, "done": done,
+            "mean": statistics.mean(caught) if caught else 0, "complete": sum(not o["unjudged"] for o in outs), "planned": len(cases) * len(reps),
             "spread": max(caught) - min(caught) if caught else 0,
             "other": statistics.mean(o["other"] for o in outs) if outs else 0,
             "beyond": (sum(bool(o["beyond"]) for o in with_reads), len(with_reads)),
@@ -548,7 +568,11 @@ def report(out, cases, slots, per):
              f"({st['prod']['unknown']} unknown left out):", "",
              *_arm_table(missed, slots, per, arms[1:])]
     a, b = st.get("A-codex"), st.get("B-codex")
-    if a and b and a["reps"] >= 3 and b["reps"] >= 3:
+    if a and b and any(x["reps"] < 3 or x["complete"] < x["planned"] for x in (a, b)):
+        lines += ["", "Decision rule (B vs A, codex): **not evaluated**. It needs 3 reps of every case in both arms, each "
+                      "reviewed and fully judged. Complete: " +
+                  ", ".join(f"{n} {x['complete']} of {x['planned']} over {x['reps']} reps" for n, x in (("A", a), ("B", b)))]
+    elif a and b:
         gain = b["mean"] - a["mean"]
         fired = gain >= 3 and gain > max(a["spread"], b["spread"]) and b["other"] <= 1.5 * a["other"]
         lines += ["", f"Decision rule (B vs A, codex): gain {gain:+.1f} (needs >= 3), spread A {a['spread']} / B "
@@ -574,15 +598,7 @@ def report(out, cases, slots, per):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["mine", "run", "score"])
-    ap.add_argument("out", type=pathlib.Path)
-    ap.add_argument("--variant", choices=["A", "B", "C"], default="A")
-    ap.add_argument("--reps", type=int, default=1)
-    ap.add_argument("--agent", choices=sorted(MODELS), default="codex")
-    ap.add_argument("--limit", type=int, help="only the first N cases")
-    ap.add_argument("--jobs", type=int, default=4)
-    a = ap.parse_args()
+    a = parse_args()
     out = a.out.resolve()
     if a.cmd == "mine":
         return mine(out)
