@@ -3,12 +3,11 @@ import fnmatch
 import hashlib
 import os
 import pathlib
+import select
 import shutil
 import signal
 import subprocess
 import tempfile
-import threading
-import time
 
 
 MAX_DIFF_BYTES = 1 << 20      # one file's diff; reviewers see at most max_diff_chars of it anyway
@@ -20,22 +19,6 @@ def git(repo, *args, env=None, check=True):
     if check and r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()}")
     return r.stdout
-
-
-DRAIN_S = 5                 # git has exited, so what it wrote is already in the pipes
-
-
-def _read(fd, keep, got, full=None):
-    """Read `fd` to EOF and close it, keeping its first `keep` bytes in `got`; with `full`, call it there and stop."""
-    try:
-        while chunk := os.read(fd, 65536):
-            if keep > 0:
-                got.append(chunk[:keep])
-                keep -= len(chunk)
-            if full and keep <= 0:
-                return full()
-    finally:
-        os.close(fd)
 
 
 def kill_group(proc):
@@ -52,29 +35,37 @@ def kill_group(proc):
 def capped_diff(repo, *args):
     """`git diff` text cut at MAX_DIFF_BYTES. Git diffs a file as text when its first 8000 bytes hold no NUL
     (a .run installer: a script with a binary payload), so a 1 GB "text" diff must not load whole."""
-    # Threads own the pipes, and this waits for git, not for EOF: a diff driver can leave a process holding either one.
-    # Reading stderr too keeps a chatty driver from blocking on a full pipe or filling memory or disk.
+    # This reads until git exits, not until EOF: a diff driver can leave a process holding either pipe. What git wrote
+    # is in the pipes by then, so there is nothing to wait for. Reading stderr too keeps a chatty driver from blocking
+    # on a full pipe or filling memory or disk.
     out_r, out_w = os.pipe()
     err_r, err_w = os.pipe()
+    got, keep = {out_r: b"", err_r: b""}, {out_r: MAX_DIFF_BYTES + 1, err_r: 4000}
     try:
-        p = subprocess.Popen(["git", "-C", str(repo), "diff", *args], stdout=out_w, stderr=err_w, start_new_session=True)
-    except OSError:
+        try:
+            p = subprocess.Popen(["git", "-C", str(repo), "diff", *args], stdout=out_w, stderr=err_w,
+                                 start_new_session=True)
+        finally:
+            os.close(out_w)
+            os.close(err_w)
+        live = [out_r, err_r]
+        while live and len(got[out_r]) < keep[out_r]:
+            exited = p.poll() is not None                   # asked before reading, so the last read misses nothing
+            ready = select.select(live, [], [], 0 if exited else 0.05)[0]
+            for fd in ready:
+                chunk = os.read(fd, 65536)
+                got[fd] += chunk[:keep[fd] - len(got[fd])]
+                if not chunk or exited and len(got[fd]) >= keep[fd]:
+                    live.remove(fd)
+            if exited:
+                live = [fd for fd in live if fd in ready]
+        if len(got[out_r]) >= keep[out_r]:
+            kill_group(p)
+        p.wait()
+    finally:
         os.close(out_r)
         os.close(err_r)
-        raise
-    finally:
-        os.close(out_w)
-        os.close(err_w)
-    got, said = [], []
-    readers = [threading.Thread(target=_read, args=a, daemon=True) for a in (
-        (out_r, MAX_DIFF_BYTES + 1, got, lambda: kill_group(p)), (err_r, 4000, said))]
-    for r in readers:
-        r.start()
-    p.wait()
-    end = time.monotonic() + DRAIN_S
-    for r in readers:
-        r.join(max(0, end - time.monotonic()))
-    out, why = b"".join(got), b"".join(said).decode(errors="replace").strip()
+    out, why = got[out_r], got[err_r].decode(errors="replace").strip()
     cut = len(out) > MAX_DIFF_BYTES
     if p.returncode != 0 and not cut:
         raise RuntimeError(f"git diff {' '.join(args)}: {why}")

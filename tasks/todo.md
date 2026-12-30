@@ -751,3 +751,9 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
       submenus. Same live state: 821 × 547 pt and 21 rows before, 431 × 224 pt and 8 rows after (an `NSMenu` built
       from the plugin output with SwiftBar 2.1.1's rules, not a screenshot)
 - [x] Tests: rows stay short, and the full claim and problem text are still in the menu
+
+## Diff pipe wait (2026-12-29)
+
+- [x] #29 waited up to 5 s per file for pipes a diff driver's helper still held, so 13 files passed the 60 s setup limit
+      and the review was skipped. `capped_diff` now takes what is in the pipes when git exits and waits for nothing else.
+- [x] Test: 13 files whose helpers hold both pipes. 66 s before; must stay under 15 s.
