@@ -221,6 +221,46 @@ class Replay(unittest.TestCase):
         slots[:] = slots[:3]                                         # B never ran: still says what is missing
         self.assertIn("Complete: A 9 of 9, B 0 of 9", report({k: v for k, v in full.items() if k[1][0] != "B"}))
 
+    def test_a_rerun_retries_only_quota_failures(self):
+        rr.mine(self.out)
+        ran = []
+
+        def run_one(agent, cfg, prompt, cwd, deadline, run_dir):
+            ran.append(pathlib.Path(run_dir).name)
+            pathlib.Path(run_dir, f"{agent}-{len(ran)}").mkdir()
+            if len(ran) == 2:
+                return {"duration": 1, "quota_error": True}, None
+            return {"duration": 1}, {"findings": []}
+        with mock.patch.object(rr.runner, "run_one", run_one):
+            for _ in range(3):
+                rr.run(self.out, "A", 2, "codex", None, 1)
+        self.assertEqual(ran, ["A-codex-1", "A-codex-2", "A-codex-2"])
+        saved = json.loads((self.out / self.intro[:7] / "A-codex-2" / "result.json").read_text())
+        self.assertEqual(saved["result"], {"findings": []})
+
+    def test_no_decision_from_results_that_are_not_pinned(self):
+        rr.mine(self.out)
+
+        def run_one(agent, cfg, prompt, cwd, deadline, run_dir):
+            pathlib.Path(run_dir, f"{agent}-x").mkdir()
+            return {"duration": 1}, {"findings": []}
+        with mock.patch.object(rr.runner, "run_one", run_one):
+            for variant in "AB":
+                rr.run(self.out, variant, 3, "codex", None, 1)
+
+        def report():
+            with mock.patch.object(rr, "production", return_value=None):
+                rr.score(self.out, 1)
+            return (self.out / "report.md").read_text()
+        self.assertIn("**does not fire**", report())
+        cases, manifest = self.out / "cases.json", self.out / "manifest.json"
+        text, pinned = cases.read_text(), json.loads(manifest.read_text())
+        cases.write_text(text + "\n")
+        self.assertIn("**not evaluated**. cases.json changed", report())
+        cases.write_text(text)
+        manifest.write_text(json.dumps({k: v for k, v in pinned.items() if k != "settings"}))
+        self.assertIn("**not evaluated**. OUT has no manifest", report())
+
     def test_out_is_found_after_flags_with_values(self):
         self.assertEqual(rr.parse_args(["run", "--variant", "B", "OUT"]).out, pathlib.Path("OUT"))
 
