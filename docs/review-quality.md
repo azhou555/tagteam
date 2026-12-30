@@ -12,7 +12,7 @@ Variant B ships as a follow-up proposal when all three conditions hold for codex
 2. That gain is larger than the rep-to-rep spread of A and larger than the spread of B. The spread is the largest catch count minus the smallest catch count across the reps of one arm.
 3. The mean number of other findings per case for B is at most 1.5 times the mean for A.
 
-The report evaluates the rule only when every case has a finished, fully judged review in all 3 reps of both arms. Otherwise it says how many are complete.
+The report evaluates the rule only when every case has a finished, fully judged review in reps 1 to 3 of both codex arms, and it uses only those reps. Otherwise it says how many are complete. The first run also pins the review settings that shape a prompt, so a later arm cannot run with a different diff budget or number of checks.
 
 The rule was set for about 20 cases. An earlier rubric replay had a same-variant spread of 8 versus 12 to 13 findings, so each codex arm runs 3 reps.
 

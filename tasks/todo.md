@@ -763,4 +763,5 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
 - [x] #31 merged a month-old branch cleanly, but `review_recall.py run` called `router._assign` with its old signature, so
       no replay could start. Fixed, with tests that drive `mine`, `run` and `score`, not only their helpers.
 - [x] Insertion-only fixes are skipped, equal findings are judged once, and the decision rule waits for full coverage.
+- [x] The rule uses exactly reps 1-3 of A and B on codex, and the manifest pins the settings that shape a prompt.
 - [ ] Full run not done: `docs/review-quality.md` has no results yet.

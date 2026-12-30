@@ -190,6 +190,7 @@ MODELS = {"codex": "gpt-6.2-sol", "claude": "claude-opus-5-5"}     # each CLI's 
 OTHER = {"codex": "claude", "claude": "codex"}      # the author label a reviewer sees, and the vendor that judges it
 DEADLINE = 600         # production gives 240s with setup; report durations instead of losing slow reviews
 WINDOW = 5
+DECISION_REPS = (1, 2, 3)     # the rule compares exactly these reps of A and B on codex; extra reps only add rows
 QUOTA_STOP = 3         # consecutive quota failures that stop a run (resume it later)
 BANNED = re.compile(r"\b(eval\w*|benchmark\w*|test[- ]?cases?|judg\w*|rubric\w*|experiment\w*|scor\w+|recall)\b", re.I)
 DOC_PATH = re.compile(r"^(docs|tasks)/.+\.md$")
@@ -248,10 +249,11 @@ def _cases(out, limit=None):
     return cases[:limit] if limit else cases, hashlib.sha256(raw).hexdigest()
 
 
-def _manifest(digest):
+def _manifest(digest, cfg):
     """The inputs every arm shares; a resume that changes any of them stops (rubric_eval._pin)."""
     code = inspect.getsource(prompt_for) + inspect.getsource(background) + HISTORY_HEAD + DOCS_HEAD
     return {"cases": digest, "reviewers": {a: {"model": m} for a, m in MODELS.items()}, "deadline_s": DEADLINE,
+            "settings": {k: cfg[k] for k in ("review", "classify")},     # ignore rules, checks per change, diff budget
             "rubrics": hashlib.sha256(json.dumps(runner.RUBRICS, sort_keys=True).encode()).hexdigest(),
             "prompts": hashlib.sha256(code.encode()).hexdigest()}
 
@@ -283,8 +285,8 @@ def review(out, case, slot, cfg, repo, tree, quota_run):
 
 def run(out, variant, reps, agent, limit, jobs):
     cases, digest = _cases(out, limit)
-    rubric_eval._pin(out, _manifest(digest))
     cfg = config.load()
+    rubric_eval._pin(out, _manifest(digest, cfg))
     cfg["reviewers"].update({"use": [agent], agent: {"model": MODELS[agent]}})
     intros = list({c["intro"]: c for c in reversed(cases)}.values())[::-1]     # cases sharing a commit share reviews
     trees = {}
@@ -533,7 +535,8 @@ def _arm_stats(cases, slots, per, arm):
     outs = [per[c["id"], s] for c in cases for s in reps if per.get((c["id"], s), {}).get("ok")]
     with_reads = [o for o in outs if "beyond" in o]
     return {"reps": len(reps), "caught": caught, "unknown": unknown, "done": done,
-            "mean": statistics.mean(caught) if caught else 0, "complete": sum(not o["unjudged"] for o in outs), "planned": len(cases) * len(reps),
+            "mean": statistics.mean(caught) if caught else 0,
+            "complete": sum(not o["unjudged"] for o in outs), "planned": len(cases) * len(reps),
             "spread": max(caught) - min(caught) if caught else 0,
             "other": statistics.mean(o["other"] for o in outs) if outs else 0,
             "beyond": (sum(bool(o["beyond"]) for o in with_reads), len(with_reads)),
@@ -567,12 +570,12 @@ def report(out, cases, slots, per):
              f"Only the {len(missed)} bugs that finished real reviews are known not to have flagged before the fix "
              f"({st['prod']['unknown']} unknown left out):", "",
              *_arm_table(missed, slots, per, arms[1:])]
-    a, b = st.get("A-codex"), st.get("B-codex")
-    if a and b and any(x["reps"] < 3 or x["complete"] < x["planned"] for x in (a, b)):
-        lines += ["", "Decision rule (B vs A, codex): **not evaluated**. It needs 3 reps of every case in both arms, each "
+    a, b = (_arm_stats(cases, [f"{arm}-{r}" for r in DECISION_REPS], per, arm) for arm in ("A-codex", "B-codex"))
+    if any(x["complete"] < x["planned"] for x in (a, b)):
+        lines += ["", "Decision rule (B vs A, codex): **not evaluated**. It needs reps 1-3 of every case in both arms, each "
                       "reviewed and fully judged. Complete: " +
-                  ", ".join(f"{n} {x['complete']} of {x['planned']} over {x['reps']} reps" for n, x in (("A", a), ("B", b)))]
-    elif a and b:
+                  ", ".join(f"{n} {x['complete']} of {x['planned']}" for n, x in (("A", a), ("B", b)))]
+    else:
         gain = b["mean"] - a["mean"]
         fired = gain >= 3 and gain > max(a["spread"], b["spread"]) and b["other"] <= 1.5 * a["other"]
         lines += ["", f"Decision rule (B vs A, codex): gain {gain:+.1f} (needs >= 3), spread A {a['spread']} / B "
