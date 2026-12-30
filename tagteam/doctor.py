@@ -88,7 +88,8 @@ def probe(name, cfg, repo=None, files=None, stale_s=7200):
     'failed' or 'unknown …'. With no `repo` it reviews a throwaway repo. With one (a real repo) it reviews a
     worktree of its HEAD plus `files` ({path: text}), built without touching its tree, index or refs; it never runs
     the reviewer in place there, and a change to the real repo (maybe the user's) is REPO_CHANGED, with the changed
-    paths as the error text. No state is touched."""
+    paths as the error text; a write in the sandbox can only be the reviewer's, so it counts first. A check git
+    couldn't finish is never 'ok'. No state is touched."""
     tmp = None
     try:
         if repo is None:
@@ -112,14 +113,19 @@ def probe(name, cfg, repo=None, files=None, stale_s=7200):
             after = watch.after()
             if after["git"] or after["outside"]:
                 return "wrote-files", err
+            try:
+                wrote = sandbox.written(work, tree)
+            except (RuntimeError, OSError):
+                wrote = None
+            if wrote:
+                return "wrote-files", err
             if after["repo"]["tree"] or after["repo"]["refs"]:
                 return ("wrote-files", err) if tmp else (REPO_CHANGED, "\n".join(after["repo"]["tree"] +
                                                                                    after["repo"]["refs"]))
-            try:
-                if sandbox.written(work, tree):
-                    return "wrote-files", err
-            except (RuntimeError, OSError):
+            if wrote is None:
                 return "unknown (could not re-check the checkout)", err
+            if watch.unchecked:
+                return "unknown (could not check the real repo)", err
             if timed_out:
                 return "timeout", err
             return ("ok", "") if reviewer.parse(stdout, out_file) is not None else ("failed", err)

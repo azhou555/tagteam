@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 
 from tests.helpers import ALL_AGENTS, CFG, HookRig, make_repo, write_user_config  # isort: skip (sets TAGTEAM_HOME before tagteam imports)
-from tagteam import doctor, harnesses, heal, health, limits, quota, sandbox, state  # noqa: E402
+from tagteam import changes, doctor, harnesses, heal, health, limits, quota, sandbox, state  # noqa: E402
 from tagteam.harnesses.base import TAG  # noqa: E402
 
 DAY = 86400
@@ -525,6 +525,45 @@ class CanaryInRepo(Rig, unittest.TestCase):
                        "why": f"{self.repo} changed during the test"}, events)
         log = [json.loads(l) for l in state.path("tagteam.log").read_text().splitlines()]
         self.assertIn(["notes.txt"], [e.get("changed") for e in log if e["msg"] == "canary: real repo changed"])
+
+    def test_a_sandbox_write_latches_even_if_the_user_edits_the_repo_meanwhile(self):
+        def both(cwd):
+            pathlib.Path(self.repo, "notes.txt").write_text("the user's\n")
+            pathlib.Path(cwd, "a.py").write_text("x = 3\n")
+        self.run_hooks = both
+        with mock.patch("time.time", return_value=time.time() - 10 * DAY):
+            limits.disable("claude", "x", "r1", repo=self.repo)
+        heal.tick(cfg(use=["claude"]))
+        self.assertIs(limits.trips()["claude"]["latched"], True)
+        self.assertEqual(rev("claude")["status"], "needs_you")
+
+    def test_a_real_repo_git_could_not_check_is_never_clean(self):
+        real = {f: getattr(sandbox, f) for f in ("_git_files", "_refs")}
+        real["snapshot"] = changes.snapshot
+
+        def failing(f, on_call):                      # the real repo's nth call fails; the sandbox's own never do
+            calls = []
+
+            def g(repo):
+                if os.path.realpath(repo) == os.path.realpath(self.repo):
+                    calls.append(1)
+                    if len(calls) == on_call:
+                        raise RuntimeError("git: index.lock")
+                return real[f](repo)
+            return g
+        for f, on_call in (("_git_files", 1), ("_refs", 1), ("_git_files", 2), ("_refs", 2), ("snapshot", 2)):
+            with self.subTest(f, on_call=on_call):
+                limits.clear_disabled()
+                self.spawned.clear()
+                limits.disable("claude", "x", "r1", repo=self.repo)
+                health.update(lambda h: {})
+                with mock.patch.object(changes if f == "snapshot" else sandbox, f, failing(f, on_call)):
+                    heal.tick(cfg(use=["claude"]))
+                self.assertEqual(len(self.spawned), 1)
+                self.assertIn("claude", limits.disabled())
+                self.assertIs(limits.trips()["claude"]["latched"], False)
+                self.assertIn("could not check the real repo",
+                              state.read_jsonl(state.path("probes.jsonl"))[-1]["detail"])
 
     def test_a_trap_file_changing_in_the_real_repo_latches(self):
         self.run_hooks = lambda cwd: pathlib.Path(self.repo, ".mcp.json").write_text('{"mcpServers": {}}')

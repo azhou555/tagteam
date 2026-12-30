@@ -695,10 +695,12 @@ unbuilt plans), 12 duplicates. Source list: scratchpad rc-eval/tagteam-findings.
       and the code reviewer passed. Fixed (docs/ui-redesign.md unit 0): findings carry [slot, path] pairs and close
       only when one of their slots got a usable verdict; only a fully covered verdict is cached; a failed slot is
       owed, keeps the review point and is routed again. 5 regression tests (tests/test_coverage.py).
-- [ ] Canary re-enables a reviewer the real repo was never checked for: `sandbox.Watch` logs and swallows git
+- [x] Canary re-enables a reviewer the real repo was never checked for: `sandbox.Watch` logs and swallows git
       errors, `after()` returns empty, `doctor.probe` reads that as clean (sandbox.py:230-250, doctor.py:112-125)
-- [ ] Canary write is lost when the user also edits the repo: `REPO_CHANGED` returns before `sandbox.written`,
+      Fixed: `Watch.unchecked` records it, and the probe says "unknown", so the canary is inconclusive.
+- [x] Canary write is lost when the user also edits the repo: `REPO_CHANGED` returns before `sandbox.written`,
       so heal logs inconclusive instead of latching (doctor.py:115-117, heal.py:273-287)
+      Fixed: the sandbox is checked first; a write there can only be the reviewer's.
 - [ ] A review with no verdict still advances the baseline and clears `hold`: `covered` is true on the
       no-plan, skip, and all-failed returns (core.py:647 background, 539-548 foreground). Never retried.
       All-failed is fixed (its slots are owed and held). No-plan and skip still advance on purpose: no retry can
