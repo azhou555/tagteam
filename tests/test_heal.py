@@ -693,7 +693,7 @@ class CanaryInRepo(Rig, unittest.TestCase):
         for scans in ((there, gone), (gone, there)):
             self.assertEqual(sandbox._shared_delta(*scans), (["(git config changed)"], [], True))
 
-    def test_a_config_that_is_not_utf8_is_judged_by_its_bytes(self):
+    def test_a_config_that_is_not_utf8_is_still_compared_by_entry(self):
         path = pathlib.Path(self.repo, ".git/config")
         path.write_bytes(path.read_bytes() + b"[user]\n\tnick = Jos\xe9\n")
         self.assertIn(b"nick=Jos\xe9", subprocess.run(["git", "-C", self.repo, "config", "--list"],
@@ -701,8 +701,19 @@ class CanaryInRepo(Rig, unittest.TestCase):
         watch = sandbox.Watch(self.repo, None)
         self.assertEqual(watch.after()["git"], [])
         self.assertFalse(watch.unchecked)
-        path.write_bytes(path.read_bytes() + b"[core]\n\tpager = x\n")
-        self.assertEqual(watch.after()["git"], ["(git config changed)"])
+        path.write_bytes(path.read_bytes() + b'[branch "b"]\n\tdescription = Jos\xe9\n')
+        seen = watch.after()                             # what `git push -u` changes never stops a review
+        self.assertEqual((seen["git"], seen["repo"]["config"]), ([], ["+branch.b.description=Jos\\xe9"]))
+        path.write_bytes(path.read_bytes().replace(b"nick = Jos\xe9", b"nick = Jos\xe8"))
+        self.assertEqual(watch.after()["git"], ["+user.nick=Jos\\xe8", "-user.nick=Jos\\xe9"])
+
+    def test_a_config_value_with_a_line_break_is_one_entry(self):
+        git(self.repo, "config", "alias.x", "!a\nbranch.b=1")
+        watch = sandbox.Watch(self.repo, None)
+        git(self.repo, "config", "alias.x", "!a\nbranch.b=2")
+        seen = watch.after()
+        self.assertEqual((seen["git"], seen["repo"]["config"]),
+                         (["+alias.x=!a\nbranch.b=2", "-alias.x=!a\nbranch.b=1"], []))
 
     def test_a_config_that_cannot_be_examined_is_not_a_deleted_one(self):
         path, real = os.path.join(sandbox._common_dir(self.repo), "config"), os.lstat
@@ -728,6 +739,36 @@ class CanaryInRepo(Rig, unittest.TestCase):
         git(self.repo, "config", "core.pager", "x")
         self.assertEqual(watch.after()["git"], ["+core.pager=x"])        # the config was still compared
         self.assertTrue(watch.unchecked)
+
+    def test_each_final_check_runs_when_another_fails(self):
+        edited, pager = pathlib.Path(self.repo, "edited.py"), ["+core.pager=x"]
+        failures = {"config": (sandbox, "_shared"), "refs": (sandbox, "_refs"), "tree": (changes, "snapshot")}
+        for failed, (owner, name) in failures.items():
+            for error in (RuntimeError("git: index.lock"), UnicodeDecodeError("utf-8", b"\xe9", 0, 1, "bad")):
+                with self.subTest(failed=failed, error=type(error).__name__):
+                    watch = sandbox.Watch(self.repo, changes.snapshot(self.repo))
+                    edited.write_text("x = 1\n")
+                    git(self.repo, "config", "core.pager", "x")
+                    git(self.repo, "branch", "made")
+                    with mock.patch.object(owner, name, side_effect=error):
+                        seen = watch.after()
+                    edited.unlink()
+                    git(self.repo, "config", "--unset", "core.pager")
+                    git(self.repo, "branch", "-D", "made")
+                    self.assertEqual(seen["git"], [] if failed == "config" else pager)
+                    self.assertEqual(seen["repo"]["refs"], [] if failed == "refs" else ["refs/heads/made"])
+                    self.assertEqual(seen["repo"]["tree"], [] if failed == "tree" else ["edited.py"])
+                    self.assertTrue(watch.unchecked)
+
+    def test_a_changed_tree_git_cannot_list_is_still_a_change(self):
+        watch, real = sandbox.Watch(self.repo, changes.snapshot(self.repo)), changes.git
+        pathlib.Path(self.repo, "edited.py").write_text("x = 1\n")
+        for diff in (mock.Mock(side_effect=RuntimeError("git: could not fork")),
+                     mock.Mock(return_value="")):        # e.g. a submodule update under diff.ignoreSubmodules=all
+            with self.subTest(diff=diff.side_effect), mock.patch.object(
+                    changes, "git", lambda repo, *a, **kw: (diff if a[0] == "diff" else real)(repo, *a, **kw)):
+                self.assertEqual(watch.after()["repo"]["tree"], ["(tree changed)"])
+            diff.assert_called_once()
 
     def test_no_hooks_dir_is_a_finished_check(self):
         shutil.rmtree(os.path.join(self.repo, ".git/hooks"), ignore_errors=True)
