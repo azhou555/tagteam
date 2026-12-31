@@ -341,6 +341,7 @@ class Watch:
             with self._check("working tree not re-checked"):
                 head = changes.snapshot(self.repo)
                 if head != self.tree:
-                    repo["tree"] = ["(tree changed)"]        # stands if git can't list the paths
-                    repo["tree"] = changes.git(self.repo, "diff", "--name-only", self.tree, head).split()
+                    repo["tree"] = ["(tree changed)"]        # stands if git fails to list the paths, or lists none
+                    repo["tree"] = (changes.git(self.repo, "diff", "--name-only", self.tree, head).split()
+                                    or repo["tree"])
         return out

@@ -751,14 +751,13 @@ class CanaryInRepo(Rig, unittest.TestCase):
 
     def test_a_changed_tree_git_cannot_list_is_still_a_change(self):
         watch, real = sandbox.Watch(self.repo, changes.snapshot(self.repo)), changes.git
-
-        def no_diff(repo, *args, **kw):
-            if args[0] == "diff":
-                raise RuntimeError("git: could not fork")
-            return real(repo, *args, **kw)
         pathlib.Path(self.repo, "edited.py").write_text("x = 1\n")
-        with mock.patch.object(changes, "git", no_diff):
-            self.assertEqual(watch.after()["repo"]["tree"], ["(tree changed)"])
+        for diff in (mock.Mock(side_effect=RuntimeError("git: could not fork")),
+                     mock.Mock(return_value="")):        # e.g. a submodule update under diff.ignoreSubmodules=all
+            with self.subTest(diff=diff.side_effect), mock.patch.object(
+                    changes, "git", lambda repo, *a, **kw: (diff if a[0] == "diff" else real)(repo, *a, **kw)):
+                self.assertEqual(watch.after()["repo"]["tree"], ["(tree changed)"])
+            diff.assert_called_once()
 
     def test_no_hooks_dir_is_a_finished_check(self):
         shutil.rmtree(os.path.join(self.repo, ".git/hooks"), ignore_errors=True)
