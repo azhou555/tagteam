@@ -729,6 +729,37 @@ class CanaryInRepo(Rig, unittest.TestCase):
         self.assertEqual(watch.after()["git"], ["+core.pager=x"])        # the config was still compared
         self.assertTrue(watch.unchecked)
 
+    def test_each_final_check_runs_when_another_fails(self):
+        edited, pager = pathlib.Path(self.repo, "edited.py"), ["+core.pager=x"]
+        failures = {"config": (sandbox, "_shared"), "refs": (sandbox, "_refs"), "tree": (changes, "snapshot")}
+        for failed, (owner, name) in failures.items():
+            for error in (RuntimeError("git: index.lock"), UnicodeDecodeError("utf-8", b"\xe9", 0, 1, "bad")):
+                with self.subTest(failed=failed, error=type(error).__name__):
+                    watch = sandbox.Watch(self.repo, changes.snapshot(self.repo))
+                    edited.write_text("x = 1\n")
+                    git(self.repo, "config", "core.pager", "x")
+                    git(self.repo, "branch", "made")
+                    with mock.patch.object(owner, name, side_effect=error):
+                        seen = watch.after()
+                    edited.unlink()
+                    git(self.repo, "config", "--unset", "core.pager")
+                    git(self.repo, "branch", "-D", "made")
+                    self.assertEqual(seen["git"], [] if failed == "config" else pager)
+                    self.assertEqual(seen["repo"]["refs"], [] if failed == "refs" else ["refs/heads/made"])
+                    self.assertEqual(seen["repo"]["tree"], [] if failed == "tree" else ["edited.py"])
+                    self.assertTrue(watch.unchecked)
+
+    def test_a_changed_tree_git_cannot_list_is_still_a_change(self):
+        watch, real = sandbox.Watch(self.repo, changes.snapshot(self.repo)), changes.git
+
+        def no_diff(repo, *args, **kw):
+            if args[0] == "diff":
+                raise RuntimeError("git: could not fork")
+            return real(repo, *args, **kw)
+        pathlib.Path(self.repo, "edited.py").write_text("x = 1\n")
+        with mock.patch.object(changes, "git", no_diff):
+            self.assertEqual(watch.after()["repo"]["tree"], ["(tree changed)"])
+
     def test_no_hooks_dir_is_a_finished_check(self):
         shutil.rmtree(os.path.join(self.repo, ".git/hooks"), ignore_errors=True)
         limits.disable("claude", "x", "r1", repo=self.repo)

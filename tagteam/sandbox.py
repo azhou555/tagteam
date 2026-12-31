@@ -310,30 +310,37 @@ class Watch:
         self.git = self.refs = None
         self.unchecked = False
         if repo:
-            try:
+            with self._check("git config and hooks not watched"):
                 self.git = _shared(repo)
-                self.refs = _refs(repo)              # apart: if this fails, the config and hooks are still compared
-            except UNCHECKABLE as e:
-                self.unchecked = True
-                state.log("git state not watched", repo=repo, error=repr(e))
+            with self._check("git refs not watched"):
+                self.refs = _refs(repo)
 
-    def after(self):
-        out = {"git": [], "outside": [p for p, d in self.outside.items() if changes.file_digest(p) != d],
-               "repo": {"tree": [], "refs": [], "config": []}}
-        if not self.repo:
-            return out
+    @contextlib.contextmanager
+    def _check(self, failed):
+        """One check that may fail without costing the others."""
         try:
-            if self.git is not None:
-                out["git"], out["repo"]["config"], complete = _shared_delta(self.git, _shared(self.repo))
-                self.unchecked |= not complete
-            if self.refs is not None:
-                refs = _refs(self.repo)
-                out["repo"]["refs"] = sorted(k for k in set(refs) | set(self.refs) if refs.get(k) != self.refs.get(k))
-            if self.tree:
-                head = changes.snapshot(self.repo)
-                if head != self.tree:
-                    out["repo"]["tree"] = changes.git(self.repo, "diff", "--name-only", self.tree, head).split()
+            yield
         except UNCHECKABLE as e:
             self.unchecked = True
-            state.log("real repo not re-checked", repo=self.repo, error=repr(e))
+            state.log(failed, repo=self.repo, error=repr(e))
+
+    def after(self):
+        repo = {"tree": [], "refs": [], "config": []}
+        out = {"git": [], "outside": [p for p, d in self.outside.items() if changes.file_digest(p) != d], "repo": repo}
+        if not self.repo:
+            return out
+        if self.git is not None:
+            with self._check("git config and hooks not re-checked"):
+                out["git"], repo["config"], complete = _shared_delta(self.git, _shared(self.repo))
+                self.unchecked |= not complete
+        if self.refs is not None:
+            with self._check("git refs not re-checked"):
+                refs = _refs(self.repo)
+                repo["refs"] = sorted(k for k in set(refs) | set(self.refs) if refs.get(k) != self.refs.get(k))
+        if self.tree:
+            with self._check("working tree not re-checked"):
+                head = changes.snapshot(self.repo)
+                if head != self.tree:
+                    repo["tree"] = ["(tree changed)"]        # stands if git can't list the paths
+                    repo["tree"] = changes.git(self.repo, "diff", "--name-only", self.tree, head).split()
         return out
