@@ -776,3 +776,9 @@ Plan: docs/plans/2026-12-29-late-writes.md
 - [x] `unreviewed`: subagent pending calls, open jobs, skipped calls
 - [x] After a skipped call, only files the ledger proves own can block (replaces the "all own" fallback there)
 - [x] Tests A, B, C and the large-repo edit; three live runs for the payloads
+
+## Git config read gaps (2026-12-30)
+
+- [x] A git config or ref name that isn't UTF-8 no longer aborts the watch: the config is compared by its bytes, and
+      refs count as not checked
+- [x] A failed lookup of the config file is an unfinished check, not a deletion that stops the review
