@@ -693,7 +693,7 @@ class CanaryInRepo(Rig, unittest.TestCase):
         for scans in ((there, gone), (gone, there)):
             self.assertEqual(sandbox._shared_delta(*scans), (["(git config changed)"], [], True))
 
-    def test_a_config_that_is_not_utf8_is_judged_by_its_bytes(self):
+    def test_a_config_that_is_not_utf8_is_still_compared_by_entry(self):
         path = pathlib.Path(self.repo, ".git/config")
         path.write_bytes(path.read_bytes() + b"[user]\n\tnick = Jos\xe9\n")
         self.assertIn(b"nick=Jos\xe9", subprocess.run(["git", "-C", self.repo, "config", "--list"],
@@ -701,8 +701,19 @@ class CanaryInRepo(Rig, unittest.TestCase):
         watch = sandbox.Watch(self.repo, None)
         self.assertEqual(watch.after()["git"], [])
         self.assertFalse(watch.unchecked)
-        path.write_bytes(path.read_bytes() + b"[core]\n\tpager = x\n")
-        self.assertEqual(watch.after()["git"], ["(git config changed)"])
+        path.write_bytes(path.read_bytes() + b'[branch "b"]\n\tdescription = Jos\xe9\n')
+        seen = watch.after()                             # what `git push -u` changes never stops a review
+        self.assertEqual((seen["git"], seen["repo"]["config"]), ([], ["+branch.b.description=Jos\\xe9"]))
+        path.write_bytes(path.read_bytes().replace(b"nick = Jos\xe9", b"nick = Jos\xe8"))
+        self.assertEqual(watch.after()["git"], ["+user.nick=Jos\\xe8", "-user.nick=Jos\\xe9"])
+
+    def test_a_config_value_with_a_line_break_is_one_entry(self):
+        git(self.repo, "config", "alias.x", "!a\nbranch.b=1")
+        watch = sandbox.Watch(self.repo, None)
+        git(self.repo, "config", "alias.x", "!a\nbranch.b=2")
+        seen = watch.after()
+        self.assertEqual((seen["git"], seen["repo"]["config"]),
+                         (["+alias.x=!a\nbranch.b=2", "-alias.x=!a\nbranch.b=1"], []))
 
     def test_a_config_that_cannot_be_examined_is_not_a_deleted_one(self):
         path, real = os.path.join(sandbox._common_dir(self.repo), "config"), os.lstat

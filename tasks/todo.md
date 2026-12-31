@@ -779,7 +779,7 @@ Plan: docs/plans/2026-12-29-late-writes.md
 
 ## Git config read gaps (2026-12-30)
 
-- [x] A git config or ref name that isn't UTF-8 no longer aborts the watch: the config is compared by its bytes, and
+- [x] A git config or ref name that isn't UTF-8 no longer aborts the watch: the config is still compared entry by entry, and
       refs count as not checked
 - [x] A failed lookup of the config file is an unfinished check, not a deletion that stops the review
 - [x] Each check at the end of a review runs even if another fails: unreadable refs no longer hide a working-tree change

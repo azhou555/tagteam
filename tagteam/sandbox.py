@@ -231,9 +231,11 @@ def _shared(repo):
             os.lstat(path)                           # not lexists(): it calls a failed lookup a missing file
         except FileNotFoundError:
             exists = False
-        lines = changes.git(common, "config", "--file", path, "--list").splitlines() if exists else []
-        tracking = {l for l in lines if l.startswith("branch.")}
-        config = set(lines) - tracking
+        listed = changes.git(common, "config", "--file", path, "--null", "--list",
+                             errors="surrogateescape") if exists else ""
+        entries = {e.replace("\n", "=", 1) for e in listed.split("\0") if e}        # each is key, line break, value
+        tracking = {e for e in entries if e.startswith("branch.")}
+        config = entries - tracking
     except UNCHECKABLE:
         config, tracking = None, set()
     hooks, unread = {}, []
@@ -263,7 +265,8 @@ def _shared_delta(old, new):
                      for m in (old.hooks, new.hooks)))
     appeared = (old.digest == "") != (new.digest == "")      # even an empty file: only a write makes or removes it
     if old.config is not None and new.config is not None and (old.config != new.config or not appeared):
-        entries = lambda name: _delta(*(dict.fromkeys(getattr(x, name), True) for x in (old, new)))
+        entries = lambda name: [e.encode(errors="surrogateescape").decode(errors="backslashreplace") for e in _delta(
+            *(dict.fromkeys(getattr(x, name), True) for x in (old, new)))]       # escaped: these get printed
         return entries("config") + hooks, entries("tracking"), not unread
     known = old.digest is not None and new.digest is not None
     return ["(git config changed)"] * (known and old.digest != new.digest) + hooks, [], known and not unread
