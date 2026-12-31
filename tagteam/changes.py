@@ -13,12 +13,13 @@ import tempfile
 MAX_DIFF_BYTES = 1 << 20      # one file's diff; reviewers see at most max_diff_chars of it anyway
 
 
-def git(repo, *args, env=None, check=True, errors=None):
-    """Git's output as text; `errors` says what to do with bytes that aren't UTF-8 (by default they raise)."""
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors=errors,
+def git(repo, *args, env=None, check=True, text=True):
+    """Git's output. As text, line endings are normalized and bytes that aren't UTF-8 raise; text=False: its bytes."""
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=text,
                        env={**os.environ, **(env or {})})
     if check and r.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()}")
+        err = r.stderr if text else r.stderr.decode(errors="replace")
+        raise RuntimeError(f"git {' '.join(args)}: {err.strip()}")
     return r.stdout
 
 

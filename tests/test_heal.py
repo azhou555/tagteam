@@ -707,6 +707,28 @@ class CanaryInRepo(Rig, unittest.TestCase):
         path.write_bytes(path.read_bytes().replace(b"nick = Jos\xe9", b"nick = Jos\xe8"))
         self.assertEqual(watch.after()["git"], ["+user.nick=Jos\\xe8", "-user.nick=Jos\\xe9"])
 
+    def test_config_edits_that_look_alike_are_reported(self):
+        path = pathlib.Path(self.repo, ".git/config")
+        base = path.read_bytes()
+        cases = {
+            "carriage return": (b'[alias]\n\tx = "!a #\rb"\n', b'[alias]\n\tx = "!a #\\nb"\n',
+                                ["+alias.x=!a #\nb", "-alias.x=!a #\rb"]),
+            "= in a section": (b'[core "sshcommand=a"]\n\tb = c\n', b"[core]\n\tsshCommand = a.b=c\n",
+                               ["+core.sshcommand=a.b=c", "-core.sshcommand=a.b=c"]),
+            "order": (b"[core]\n\tpager = x\n\tpager = less\n", b"[core]\n\tpager = less\n\tpager = x\n",
+                      ["(git config entries reordered)"]),        # git uses the last one
+            "a comment": (b"# a\n", b"# b\n", []),
+            "tracking between entries": (b"[core]\n\tpager = x\n[alias]\n\tx = y\n",
+                                         b'[core]\n\tpager = x\n[branch "b"]\n\tremote = o\n[alias]\n\tx = y\n', []),
+        }
+        for name, (was, now, reported) in cases.items():
+            with self.subTest(name):
+                path.write_bytes(base + was)
+                watch = sandbox.Watch(self.repo, None)
+                path.write_bytes(base + now)
+                self.assertEqual(watch.after()["git"], reported)
+                self.assertFalse(watch.unchecked)
+
     def test_a_config_value_with_a_line_break_is_one_entry(self):
         git(self.repo, "config", "alias.x", "!a\nbranch.b=1")
         watch = sandbox.Watch(self.repo, None)

@@ -215,8 +215,8 @@ UNCHECKABLE = (RuntimeError, OSError, UnicodeDecodeError)    # git failed, or pr
 
 class Shared(typing.NamedTuple):
     """The shared git dir as one scan saw it: what a sandboxed `git config` or hook install changes."""
-    config: set | None          # `key=value` entries that could run code or redirect git; None: git couldn't parse them
-    tracking: set               # branch.* entries: VS Code and `git push -u` write them mid-review, nothing runs them
+    config: list | None         # git's own entries, in order, that could run code or redirect git; None: not parsed
+    tracking: list              # branch.* entries: VS Code and `git push -u` write them mid-review, nothing runs them
     digest: str | None          # of the config file's bytes, "" with no such file; None: unreadable
     hooks: dict                 # {path: digest, None where a symlink dangles}
     unread: list                # hook paths that couldn't be read
@@ -231,13 +231,12 @@ def _shared(repo):
             os.lstat(path)                           # not lexists(): it calls a failed lookup a missing file
         except FileNotFoundError:
             exists = False
-        listed = changes.git(common, "config", "--file", path, "--null", "--list",
-                             errors="surrogateescape") if exists else ""
-        entries = {e.replace("\n", "=", 1) for e in listed.split("\0") if e}        # each is key, line break, value
-        tracking = {e for e in entries if e.startswith("branch.")}
-        config = entries - tracking
+        listed = changes.git(common, "config", "--file", path, "--null", "--list", text=False) if exists else b""
+        entries = [e for e in listed.split(b"\0") if e]                              # each is key, line break, value
+        tracking = [e for e in entries if e.startswith(b"branch.")]
+        config = [e for e in entries if not e.startswith(b"branch.")]
     except UNCHECKABLE:
-        config, tracking = None, set()
+        config, tracking = None, []
     hooks, unread = {}, []
 
     def missed(e):
@@ -265,11 +264,17 @@ def _shared_delta(old, new):
                      for m in (old.hooks, new.hooks)))
     appeared = (old.digest == "") != (new.digest == "")      # even an empty file: only a write makes or removes it
     if old.config is not None and new.config is not None and (old.config != new.config or not appeared):
-        entries = lambda name: [e.encode(errors="surrogateescape").decode(errors="backslashreplace") for e in _delta(
-            *(dict.fromkeys(getattr(x, name), True) for x in (old, new)))]       # escaped: these get printed
-        return entries("config") + hooks, entries("tracking"), not unread
+        return _entry_delta(old.config, new.config) + hooks, _entry_delta(old.tracking, new.tracking), not unread
     known = old.digest is not None and new.digest is not None
     return ["(git config changed)"] * (known and old.digest != new.digest) + hooks, [], known and not unread
+
+
+def _entry_delta(old, new):
+    """Compared exactly, then written as `key=value` for people. Git uses the last of several values, so order counts."""
+    shown = lambda sign, entries: sorted(
+        sign + e.decode(errors="backslashreplace").replace("\n", "=", 1) for e in entries)
+    return shown("+", set(new) - set(old)) + shown("-", set(old) - set(new)) or (
+        ["(git config entries reordered)"] if old != new else [])
 
 
 def _delta(old, new):
