@@ -783,3 +783,5 @@ Plan: docs/plans/2026-12-29-late-writes.md
       refs count as not checked
 - [x] A failed lookup of the config file is an unfinished check, not a deletion that stops the review
 - [x] Each check at the end of a review runs even if another fails: unreadable refs no longer hide a working-tree change
+- [x] Git config entries are compared exactly and in order: a carriage return swapped for a line break, a `=` in a section
+      name, or two values swapped no longer go unreported; comment edits still don't stop a review
