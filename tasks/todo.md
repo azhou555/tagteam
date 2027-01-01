@@ -73,12 +73,12 @@ Spec: `docs/attribution-redesign.md`. Each phase ships alone and ends verifiable
 - [x] Pre/Post brackets → pending + owned ledger + repo journal (`tagteam/ledger.py`; PostToolUseFailure closes a call too)
 - [x] Span merging + chain reconciliation: built with Phase D
 - [x] Log per Stop to `state/shadow.jsonl`: own / foreign / unattributed / ledger_only per path vs today's diff, with Bash snapshot times. Verified on a real Claude session: subagent and root writes `own`, the worktree subagent's file in `ledger_only` (F3)
-- [x] Read `shadow.jsonl` (2027-01-01, 491 Stops): results in `docs/attribution-redesign.md`, "What the shadow data showed"
+- [x] Read `shadow.jsonl` (2027-01-01, 491 rows): results in `docs/attribution-redesign.md`, "What the shadow data showed"
 
 ### Phase D — Claude cutover (the safety net ships with it)
 Started 2026-11-25 at the user's request, before the week of shadow data (3 Stops logged). Per-file, not per-hunk:
-a file with a broken chain is advise as a whole. Settled 2027-01-01: 1 mixed file found in 491 Stops, so per-hunk is not
-built. One slow snapshot no longer stops a session's snapshots for good (`SLOW_TTL`).
+a file with a broken chain is advise as a whole. Settled 2027-01-01: 1 mixed file among the 27 that could be
+checked, so per-hunk is not built. One slow snapshot no longer stops a session's snapshots for good (`SLOW_TTL`).
 - [x] `ledger.owners`: per changed file, own (unbroken chain of this session's spans from the baseline blob to the
       reviewed blob) / foreign (another session's journal) / unattributed. Overlapping calls merge into spans.
       Falls back to "all own" when the ledger can't vouch: not Claude, `[ledger] attribute = false`, a skipped
@@ -786,3 +786,13 @@ Plan: docs/plans/2026-12-29-late-writes.md
 - [x] Each check at the end of a review runs even if another fails: unreadable refs no longer hide a working-tree change
 - [x] Git config entries are compared exactly and in order: a carriage return swapped for a line break, a `=` in a section
       name, or two values swapped no longer go unreported; comment edits still don't stop a review
+
+## Live test project (2027-01-01)
+`~/Coding/holdfast`, a separate local repo. Its `docs/tagteam.md` lists each scenario with its expected log line. Run on `b0cc8f1`,
+after reinstalling: the hooks run an installed copy, so a merge has no effect until `uv tool install --reinstall`.
+
+- [x] A file that a background command writes after the turn ends is reviewed
+- [x] Reordered git config values stop a review
+- [x] Planted bugs in the session's own files block
+- [ ] An editor edit beside the agent's own change is only a suggestion
+- [ ] Shell-written files are `own` again 5 minutes after a slow snapshot
