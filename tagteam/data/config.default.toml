@@ -30,7 +30,7 @@ max_reviews_per_hour = 30   # review runs across all sessions and agents; a runa
 [ledger]
 attribute = true            # block only on files this session's own tool calls changed (Claude, Codex); false = every change is its own
 max_tree_files = 50000      # above this many tracked files, Bash calls are not snapshotted
-max_snapshot_ms = 500       # a Bash snapshot slower than this stops snapshots in that repo for the session
+max_snapshot_ms = 500       # a Bash snapshot slower than this stops them in that repo for 5 minutes
 
 [hooks]
 on_review = ""              # shell command run after each review, the run as JSON on stdin; user config only

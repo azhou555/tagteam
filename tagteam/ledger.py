@@ -5,8 +5,8 @@ core calls every entry point through a guard: a failure is logged and the review
 the session's own. See docs/attribution-redesign.md.
 
 Session ledger  ledger/<agent>-<sid>.json  {"pending": {call: pending}, "calls": [closed], "tracked": {repo: n},
-                                          "slow": {repo: true}, "untrusted": time of the last call that went unrecorded,
-                                          "jobs": [job]}
+                                          "slow": {repo: time of its last slow snapshot}, "jobs": [job],
+                                          "untrusted": time of the last call that went unrecorded}
   pending  {call, agent_id, tool, t0, repo, kind: files|tree|skipped, pre: {abs path: blob|None} | tree id, snapshot_ms?,
             ended?: when a Stop found no agent running, for a subagent's call}
   closed   {call, agent_id, tool, kind, t0, t1, repo, deltas: {abs path: [pre blob, post blob]}, snapshot_ms?}
@@ -25,7 +25,8 @@ from .adapters import extract_paths
 TTL = 86400
 JOURNAL_MAX = 1 << 20
 SHADOW_MAX = 20 << 20
-SHADOW_TTL = 8 * 86400                               # Phase C reads a week of these
+SHADOW_TTL = 8 * 86400
+SLOW_TTL = 300                                       # one slow snapshot is often a busy machine, not a slow repo
 FILE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch"}
 AUTHORS = {"claude", "codex"}
 
@@ -115,7 +116,7 @@ def pre(ev, cfg):
     else:
         d = state.read_json(_file(ev)) or {}
         tracked = _tracked(repo, d)
-        if tracked > cfg["ledger"]["max_tree_files"] or (d.get("slow") or {}).get(repo):
+        if tracked > cfg["ledger"]["max_tree_files"] or time.time() - (d.get("slow") or {}).get(repo, 0) < SLOW_TTL:
             rec.update(kind="skipped", pre=None)
         else:
             tree, ms = _timed_snapshot(repo)
@@ -170,7 +171,7 @@ def post(ev, cfg):
         d["pending"].pop(call_id, None)
         d["calls"].append(closed)
         if p["kind"] == "tree" and slow:
-            d.setdefault("slow", {})[repo] = True
+            d.setdefault("slow", {})[repo] = time.time()
     _update(ev, close)
     if repo and deltas:
         journal_append(repo, {"ts": closed["t1"], "session": ev.session_id, "agent_id": closed["agent_id"],

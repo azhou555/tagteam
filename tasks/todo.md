@@ -71,13 +71,14 @@ Spec: `docs/attribution-redesign.md`. Each phase ships alone and ends verifiable
 
 ### Phase C — shadow ledger, Claude only (no behavior change)
 - [x] Pre/Post brackets → pending + owned ledger + repo journal (`tagteam/ledger.py`; PostToolUseFailure closes a call too)
-- [ ] Span merging + chain reconciliation: not built yet. The log records raw classes and an `overlaps` count, so the week of data says whether span merging is needed
+- [x] Span merging + chain reconciliation: built with Phase D
 - [x] Log per Stop to `state/shadow.jsonl`: own / foreign / unattributed / ledger_only per path vs today's diff, with Bash snapshot times. Verified on a real Claude session: subagent and root writes `own`, the worktree subagent's file in `ledger_only` (F3)
-- [ ] Run for a week (from 2026-11-25), then read `shadow.jsonl`: how often today's diff disagrees with the ledger, and the Bash snapshot cost
+- [x] Read `shadow.jsonl` (2027-01-01, 491 Stops): results in `docs/attribution-redesign.md`, "What the shadow data showed"
 
 ### Phase D — Claude cutover (the safety net ships with it)
 Started 2026-11-25 at the user's request, before the week of shadow data (3 Stops logged). Per-file, not per-hunk:
-a file with a broken chain is advise as a whole. Revisit when shadow.jsonl shows mixed files are common.
+a file with a broken chain is advise as a whole. Settled 2027-01-01: 1 mixed file found in 491 Stops, so per-hunk is not
+built. One slow snapshot no longer stops a session's snapshots for good (`SLOW_TTL`).
 - [x] `ledger.owners`: per changed file, own (unbroken chain of this session's spans from the baseline blob to the
       reviewed blob) / foreign (another session's journal) / unattributed. Overlapping calls merge into spans.
       Falls back to "all own" when the ledger can't vouch: not Claude, `[ledger] attribute = false`, a skipped

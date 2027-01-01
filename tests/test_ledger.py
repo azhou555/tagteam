@@ -90,6 +90,18 @@ class Shadow(Session, unittest.TestCase):
         self.tool("Bash", {"command": "echo 2 > two"}, lambda: pathlib.Path(self.p("two")).write_text("2\n"), call="b2")
         self.assertEqual([c["kind"] for c in self.ledger_calls()], ["tree", "skipped"])
 
+    def test_bash_snapshots_resume_some_time_after_a_slow_one(self):
+        self.prompt()
+        with mock.patch.object(ledger, "_timed_snapshot", side_effect=lambda repo: (ledger.changes.snapshot(repo), 900.0)):
+            self.tool("Bash", {"command": "true"}, lambda: None, call="b1")
+        self.tool("Bash", {"command": "true"}, lambda: None, call="b2")
+        later = time.time() + 3600
+        with mock.patch.object(ledger.time, "time", side_effect=lambda: later):
+            self.tool("Bash", {"command": "echo 3 > three"}, lambda: pathlib.Path(self.p("three")).write_text("3\n"), call="b3")
+            self.stop()
+        self.assertEqual([c["kind"] for c in self.ledger_calls()], ["tree", "skipped", "tree"])
+        self.assertEqual(self.shadow()["own"], [self.p("three")])
+
     def test_ledger_time_at_stop_is_not_taken_from_the_review_setup_budget(self):
         self.prompt()
         self.write(self.p("feature.py"), FEATURE)
