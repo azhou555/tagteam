@@ -7,7 +7,7 @@ Status: Phase D (Claude cutover) implemented 2026-11-25. Codex joined the ledger
 
 - **Per file, not per hunk.** A file is own when this session's spans chain unbroken from the review
   baseline's blob to the reviewed blob. Any break makes the whole file a suggestion; own hunks inside a
-  mixed file don't block. Revisit when `shadow.jsonl` shows mixed files are common.
+  mixed file don't block. Settled 2027-01-01, see "What the shadow data showed".
 - **Started early.** The cutover shipped after one day of shadow data (3 Stops, 0 foreign, 0 overlaps)
   instead of a week, at the user's request. `shadow.jsonl` keeps logging every Stop, with a `fallback` flag.
 - **The baseline is kept only for own work.** `turn_start` keeps the old baseline when the session's ledger
@@ -41,6 +41,28 @@ Status: Phase D (Claude cutover) implemented 2026-11-25. Codex joined the ledger
   to "all own": a Post with no Pre says so, and with neither hook running, Stop reads their approval state.
   A write by a tool the ledger doesn't record (an MCP tool, in either harness) is unattributed, so a finding
   in that file is a suggestion.
+
+### What the shadow data showed (2026-11-25 to 2026-12-31)
+
+491 Stops, 419 of them in a repo. Per-hunk ownership is not worth building:
+
+| Question | Result |
+|---|---|
+| Files another session also changed (`foreign`) | 0. In the repo journals, no two sessions' calls on one path overlapped in time, though 37 Stops had another session stopping in the same repo within 30 minutes |
+| Files reviewed as `unattributed` | 55, against 973 `own` |
+| Of those, files the session had also edited in the same window (mixed) | 1 found |
+| Stops with overlapping calls | 54, all parallel calls inside one session, which spans already merge |
+| Bash snapshot time, before and after added up | median 88 ms, 95th percentile 113 ms |
+
+The count of mixed files is a lower bound: a window with skipped calls can't be classified, and an edit made while one of the
+session's own Bash calls runs counts as its own. Per-hunk labels would come from the same readings, so they would miss
+those too. Counts are per Stop, so a file reviewed in two Stops counts twice.
+
+The data did show another loss. One slow Bash snapshot stopped snapshots in that repo until the session ended. It
+happened in 3 sessions, in repos whose median is about 90 ms. In one, another session was taking 92 ms snapshots of the
+same repo meanwhile. Since 2026-12-30 what a skipped call writes can't block, so one busy moment cost a long session its
+blocking reviews of shell-written files. Snapshots now resume after 5 minutes (`SLOW_TTL`). A repo that really is slow pays for one slow call
+every 5 minutes.
 
 ## Problem
 
