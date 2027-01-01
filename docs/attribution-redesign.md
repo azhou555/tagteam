@@ -44,25 +44,29 @@ Status: Phase D (Claude cutover) implemented 2026-11-25. Codex joined the ledger
 
 ### What the shadow data showed (2026-11-25 to 2026-12-31)
 
-491 Stops, 419 of them in a repo. Per-hunk ownership is not worth building:
+`shadow.jsonl` holds 491 rows, 419 of them from a repo. A row is one ownership check, not one Stop: a Stop that rechecks a
+rebuttal writes two, and a file can appear in several rows. The data gives no reason to build per-hunk ownership:
 
 | Question | Result |
 |---|---|
-| Files another session also changed (`foreign`) | 0. In the repo journals, no two sessions' calls on one path overlapped in time, though 37 Stops had another session stopping in the same repo within 30 minutes |
-| Files reviewed as `unattributed` | 55, against 973 `own` |
-| Of those, files the session had also edited in the same window (mixed) | 1 found |
-| Stops with overlapping calls | 54, all parallel calls inside one session, which spans already merge |
-| Bash snapshot time, before and after added up | median 88 ms, 95th percentile 113 ms |
+| Files another session also changed (`foreign`) | 0. The repo journals agree: no two sessions' calls on one path overlapped in time |
+| Files labelled `unattributed` | 55 entries (38 distinct files), against 973 `own` entries (403 distinct files) |
+| Of the 55, entries that could be checked for the session's own edits | 27 entries (20 distinct files) |
+| Of those 27, files that the session had also edited (mixed) | 1 |
+| Rows with overlapping calls | 54, all parallel calls inside one session, which spans already merge |
+| Bash snapshot time, before and after added up | median 88 ms, 95th percentile 113 ms, over 2,610 calls with repeated rows removed |
 
-The count of mixed files is a lower bound: a window with skipped calls can't be classified, and an edit made while one of the
-session's own Bash calls runs counts as its own. Per-hunk labels would come from the same readings, so they would miss
-those too. Counts are per Stop, so a file reviewed in two Stops counts twice.
+The mixed-file check looked for the session's own calls on the file in the repo journals. No journal had reached its size
+limit, so none had been pruned. The other 28 entries can't be checked: 18 come from windows with skipped calls, and 10 from the
+first row, when recording had just begun. An edit made while one of the session's own Bash calls runs counts as its own, so
+mixed files can also hide among the `own` ones. Per-hunk labels would come from the same readings and would miss all of
+these too. Reopen the question if `foreign` or mixed files start to appear.
 
 The data did show another loss. One slow Bash snapshot stopped snapshots in that repo until the session ended. It
 happened in 3 sessions, in repos whose median is about 90 ms. In one, another session was taking 92 ms snapshots of the
-same repo meanwhile. Since 2026-12-30 what a skipped call writes can't block, so one busy moment cost a long session its
-blocking reviews of shell-written files. Snapshots now resume after 5 minutes (`SLOW_TTL`). A repo that really is slow pays for one slow call
-every 5 minutes.
+same repo meanwhile. Since 2026-12-30 what a skipped call writes can't block, so one busy moment would now turn a long
+session's blocking reviews of shell-written files into suggestions. A slow call now stops new snapshots in that repo for 5
+minutes after it ends, for that session only (`SLOW_TTL`).
 
 ## Problem
 
